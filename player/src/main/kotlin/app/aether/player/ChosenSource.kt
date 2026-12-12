@@ -176,12 +176,33 @@ private class ChosenMediaSource(
     }
 }
 
-/** A song's timeline wearing its item's latest words, over whatever address the copy plays from. */
+/**
+ * A song's timeline wearing its item's latest words, over whatever address the copy plays from.
+ *
+ * The retold item is made once per item the song's own timeline hands out, and the same one is given
+ * back from then on. Every `currentMediaItem` reads through here (Automix asks several times a tick,
+ * every 15 to 250 ms, for as long as the app lives), so building a fresh item on each read put a
+ * stream of short-lived objects on the main thread, which is where the heap gave out.
+ *
+ * A timeline is read from the playback thread and the main thread at once: the pair is swapped whole
+ * through one volatile field, so a reader never sees one item's source with another's words.
+ */
 @OptIn(UnstableApi::class)
 private class Retold(timeline: Timeline, private val item: MediaItem) : androidx.media3.exoplayer.source.ForwardingTimeline(timeline) {
+    private class Made(val from: MediaItem, val retold: MediaItem)
+
+    @Volatile private var made: Made? = null
+
     override fun getWindow(windowIndex: Int, window: Window, defaultPositionProjectionUs: Long): Window {
         super.getWindow(windowIndex, window, defaultPositionProjectionUs)
-        window.mediaItem = window.mediaItem.buildUpon().setMediaMetadata(item.mediaMetadata).setRequestMetadata(item.requestMetadata).build()
+        val from = window.mediaItem
+        val last = made
+        window.mediaItem = if (last != null && last.from === from) {
+            last.retold
+        } else {
+            from.buildUpon().setMediaMetadata(item.mediaMetadata).setRequestMetadata(item.requestMetadata).build()
+                .also { made = Made(from, it) }
+        }
         return window
     }
 }

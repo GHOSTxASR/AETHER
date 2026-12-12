@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- AETHER could run out of memory and close while Automix was on (a Samsung A06 on Android 16). The song playing was dressed in its latest words afresh every time anything asked what was playing, and Automix asks many times a second; it's dressed once now and the same one is given back.
+
 ## [3.1.0] - 2026-11-25
 
 ### Fixed
