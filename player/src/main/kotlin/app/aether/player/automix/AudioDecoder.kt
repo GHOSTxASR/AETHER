@@ -125,6 +125,79 @@ object AudioDecoder {
     }
 
     /**
+     * A region brought to one rate as it was decoded. [decodedSeconds] is how much of it there was at its own
+     * rate (a short decode is the caller's to judge); [samples] is null where it couldn't be resampled.
+     */
+    class Resampled(val samples: FloatArray?, val decodedSeconds: Double)
+
+    /**
+     * As [decodeRegion], but brought to [outputRate] as it's decoded, a few seconds at a time
+     * ([BlockResampler], with [resample] doing each block), so the region at the container's own rate is
+     * never held whole: for a whole track that was tens of megabytes, twice over while the pieces were
+     * joined. The samples are exactly those of the whole region resampled at once. A rate the blocks can't
+     * match that for (no small whole-number ratio to [outputRate]) is resampled whole, as before.
+     *
+     * AETHER's: BitChord decodes the region whole and resamples it after.
+     */
+    fun decodeRegionAt(
+        source: MediaDataSource,
+        startSeconds: Double,
+        endSeconds: Double,
+        outputRate: Double,
+        resample: (FloatArray, Double, Double) -> FloatArray?,
+        abort: () -> Boolean = { false },
+    ): Resampled? {
+        val wholeRate = Math.round(outputRate).toInt().takeIf { kotlin.math.abs(it - outputRate) < 1e-9 }
+        var rate = 0
+        var blocks: BlockResampler? = null
+        var whole: ArrayList<FloatArray>? = null
+        var taken = 0L
+        var failed = false
+        var rateChanged = false
+        decodeRaw(source, startSeconds, endSeconds, abort) { buffer, info, channels, bufferRate ->
+            if (failed || rateChanged) return@decodeRaw
+            if (rate == 0) {
+                rate = bufferRate
+                // Already at the rate wanted: nothing to resample, and the region at it is small.
+                val same = kotlin.math.abs(bufferRate - outputRate) <= 1.0
+                val split = if (same || wholeRate == null) null else BlockResampler(bufferRate, wholeRate, endSeconds - startSeconds, resample)
+                if (split?.supported == true) blocks = split else whole = ArrayList()
+            }
+            // A decoder that names its real rate only after a first buffer: decoded again whole, below.
+            if (bufferRate != rate) {
+                rateChanged = true
+                return@decodeRaw
+            }
+            val mono = toMono(buffer, info, channels)
+            taken += mono.size
+            val split = blocks
+            if (split != null) {
+                if (!split.push(mono, 0, mono.size)) failed = true
+            } else {
+                whole?.add(mono)
+            }
+        } ?: return null
+        if (rateChanged) {
+            // As BitChord's did it: the whole region at the rate the decoder ended on. What the first try
+            // gathered goes first.
+            blocks = null
+            whole = null
+            val (pcm, _) = decodeRegion(source, startSeconds, endSeconds, abort) ?: return null
+            val seconds = if (pcm.sampleRate > 0) pcm.samples.size / pcm.sampleRate else 0.0
+            val samples = if (kotlin.math.abs(pcm.sampleRate - outputRate) <= 1.0) pcm.samples else resample(pcm.samples, pcm.sampleRate, outputRate)
+            return Resampled(samples, seconds)
+        }
+        val decodedSeconds = if (rate > 0) taken / rate.toDouble() else 0.0
+        if (failed || rate == 0) return Resampled(null, decodedSeconds)
+        val samples = blocks?.finish() ?: whole?.let { chunks ->
+            val flat = flatten(chunks)
+            chunks.clear()
+            if (kotlin.math.abs(rate - outputRate) <= 1.0) flat else resample(flat, rate.toDouble(), outputRate)
+        }
+        return Resampled(samples, decodedSeconds)
+    }
+
+    /**
      * As [decodeRegion], but keeping the two channels apart.
      *
      * Only the vocal front end needs this: open-unmix was trained on stereo,
@@ -138,12 +211,17 @@ object AudioDecoder {
         endSeconds: Double,
         abort: () -> Boolean = { false },
     ): Pair<StereoPcm, Double>? {
-        val left = ArrayList<FloatArray>()
-        val right = ArrayList<FloatArray>()
-        val decoded = decodeRaw(source, startSeconds, endSeconds, abort) { buffer, info, channels, _ ->
-            toStereo(buffer, info, channels, left, right)
+        // AETHER: kept as the decoder's 16-bit samples, one array per side, until the window is whole
+        // ([PlanarPcm16]). BitChord's kept every buffer as floats and joined them at the end, holding the
+        // window twice over; the floats made are the same.
+        var window: PlanarPcm16? = null
+        val decoded = decodeRaw(source, startSeconds, endSeconds, abort) { buffer, info, channels, rate ->
+            // The window asked for and a second over: the extractor starts at a sync sample before it.
+            val pcm = window ?: PlanarPcm16(((endSeconds - startSeconds + 1.0) * max(rate, 1)).toInt()).also { window = it }
+            toStereo(buffer, info, channels, pcm)
         } ?: return null
-        return StereoPcm(flatten(left), flatten(right), decoded.first) to decoded.second
+        val (left, right) = (window ?: PlanarPcm16(0)).toFloats()
+        return StereoPcm(left, right, decoded.first) to decoded.second
     }
 
     /**
@@ -313,8 +391,8 @@ object AudioDecoder {
     }
 
     /**
-     * Splits one 16-bit PCM output buffer into planar left/right float in
-     * [-1, 1], appending each to its own accumulator.
+     * Splits one 16-bit PCM output buffer into planar left/right, appending
+     * both to [window] (still 16-bit; made into floats once it's whole).
      *
      * A mono source is widened by giving both sides the same samples, and
      * anything above two channels keeps only the first two: the model's input
@@ -326,8 +404,7 @@ object AudioDecoder {
         buffer: ByteBuffer,
         info: MediaCodec.BufferInfo,
         channels: Int,
-        left: MutableList<FloatArray>,
-        right: MutableList<FloatArray>,
+        window: PlanarPcm16,
     ) {
         val safeChannels = max(1, channels)
         val shorts = buffer.duplicate().apply {
@@ -336,16 +413,11 @@ object AudioDecoder {
             limit(info.offset + info.size)
         }.asShortBuffer()
         val frames = shorts.remaining() / safeChannels
-        val leftChunk = FloatArray(frames)
-        val rightChunk = FloatArray(frames)
         val frame = ShortArray(safeChannels)
         for (index in 0 until frames) {
             shorts.get(frame, 0, safeChannels)
-            leftChunk[index] = frame[0] / 32768f
-            rightChunk[index] = (if (safeChannels > 1) frame[1] else frame[0]) / 32768f
+            window.add(frame[0], if (safeChannels > 1) frame[1] else frame[0])
         }
-        left += leftChunk
-        right += rightChunk
     }
 
     private fun MediaFormat.intOrNull(key: String): Int? = if (containsKey(key)) getInteger(key) else null

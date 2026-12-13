@@ -169,7 +169,9 @@ class TrackAnalyzer(
     /** When the last pass finished, so a warm phone rests between them. */
     @Volatile private var lastPassEndedAt = 0L
 
-    private val results = ConcurrentHashMap<String, TrackAnalysis>()
+    // AETHER: the usable ones asked for most recently, not every one made or restored since the app started
+    // ([RecentAnalyses]). One let go is on disk: it may be looked for there again.
+    private val results = RecentAnalyses(KEEP_ANALYSES) { trackId -> restoreAttempted.remove(trackId) }
     private val running = ConcurrentHashMap.newKeySet<String>()
 
     /**
@@ -381,9 +383,12 @@ class TrackAnalyzer(
         effectiveDuration: Double,
     ): Structural {
         val structRate = TrackFeatures.sampleRate
-        val decoded = copy.open()?.use { AudioDecoder.decodeRegion(it, 0.0, effectiveDuration) { stopped } }
+        // AETHER: brought to the analyzer's rate as it's decoded, a few seconds at a time, so the song at its
+        // container's rate is never held whole. It was, here (46 MB for four minutes at 48 kHz, twice that
+        // while the decoder's pieces were joined, twice again for a 96 kHz file), and on a phone with a 256 MB
+        // heap that ran the app out of memory mid-song (AETHER 3.1, a Galaxy A06). The samples are the same.
+        val decoded = copy.open()?.use { AudioDecoder.decodeRegionAt(it, 0.0, effectiveDuration, structRate, TrackFeatures::resample) { stopped } }
             ?: return Structural(null)
-        val (pcm, _) = decoded
 
         // A decode that stops early is indistinguishable, downstream, from a
         // track that simply goes quiet: [TrackFeatures] is handed the
@@ -394,7 +399,7 @@ class TrackAnalyzer(
         // track being faded out minutes early. Refused outright rather than
         // published, because a missing analysis degrades to a plain crossfade
         // while a confidently wrong one does not degrade at all.
-        val decodedSeconds = if (pcm.sampleRate > 0) pcm.samples.size / pcm.sampleRate else 0.0
+        val decodedSeconds = decoded.decodedSeconds
         if (decodedSeconds < effectiveDuration * MIN_DECODED_FRACTION) {
             Log.w(
                 TAG,
@@ -415,12 +420,7 @@ class TrackAnalyzer(
             return Structural(null, decodedShort = true)
         }
 
-        val samples = if (abs(pcm.sampleRate - structRate) > 1.0) {
-            TrackFeatures.resample(pcm.samples, pcm.sampleRate, structRate) ?: return Structural(null)
-        } else {
-            pcm.samples
-        }
-
+        val samples = decoded.samples ?: return Structural(null)
         return Structural(TrackFeatures.analyze(samples, effectiveDuration))
     }
 
@@ -454,14 +454,14 @@ class TrackAnalyzer(
         // own low sample rate, so this is a much smaller decode than a full-rate pass would be.
         //
         // In a frame of its own, and handing back only the features, because of what it allocates
-        // to get them: the whole track decoded to mono at the container's rate (35 MB for a
-        // 3.5-minute song) plus the resampled copy the DSP reads (8 MB). Neither is touched again
-        // after this line, but a local holding either stays reachable to the end of the method, and
-        // the rest of the method is Pass 2 — the most allocation-heavy part of the analysis.
-        // Measured on the API 28 emulator: those two buffers were 43 MB of an 82 MB live set, still
-        // held while the models ran, in a process that was reaching a 256 MB heap limit and had
-        // died on it. Returning is what releases them — a `val` cannot be nulled, and a narrower
-        // scope alone does not make ART treat one as dead.
+        // to get them: the whole track at the analyzer's rate (8 MB for a 3.5-minute song), which
+        // isn't touched again after this line, but a local holding it stays reachable to the end of
+        // the method, and the rest of the method is Pass 2, the most allocation-heavy part of the
+        // analysis. (BitChord's decoded the whole track at the container's rate first, 35 MB more:
+        // measured on the API 28 emulator, those buffers were 43 MB of an 82 MB live set in a process
+        // reaching a 256 MB heap limit, and it had died on it. AETHER's is resampled as it's decoded,
+        // [AudioDecoder.decodeRegionAt].) Returning is what releases it — a `val` cannot be nulled,
+        // and a narrower scope alone does not make ART treat one as dead.
         val structural = structure(trackId, copy, effectiveDuration)
         // A party started while Pass 1 was decoding. Dropped as "no result"
         // rather than as a failure — the track was never measured, so nothing
@@ -959,6 +959,12 @@ class TrackAnalyzer(
          * refusing over that would refuse everything.
          */
         const val MIN_DECODED_FRACTION = 0.95
+
+        /**
+         * Usable analyses kept in memory, about 50 KB each: a couple of hours of songs, far more than a mix
+         * ever reads (the song playing and the next, asked for every tick). The rest are read back from disk.
+         */
+        const val KEEP_ANALYSES = 48
 
         /** On a warm phone, the rest between one pass and the next. See [overheated]. */
         const val WARM_REST_MS = 60_000L

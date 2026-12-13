@@ -374,7 +374,8 @@ class PlaybackService : MediaLibraryService() {
         if (item.mediaId != id.value) return
         pendingCopy = null
         if (!env.adoptCopy(id)) return
-        player.replaceMediaItem(index, item)
+        // Made again, so it's chosen again: updated in place, it went on with its own source's audio.
+        ChosenSources.chooseAfresh(item.mediaId) { player.replaceMediaItem(index, item) }
         player.seekTo(index, positionMs)
         if (player.playbackState == Player.STATE_IDLE) player.prepare()
     }

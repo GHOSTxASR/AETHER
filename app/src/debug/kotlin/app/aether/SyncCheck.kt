@@ -22,6 +22,8 @@ import kotlinx.coroutines.withTimeoutOrNull
  *   private), then adds, removes and renames on each side in turn, and turns its sync off. Left as it is
  *   to be looked at.
  * - `--es aether.debug syncclean`: deletes "AETHER sync test" from the account and from here.
+ * - `--es aether.debug analysismem`: Automix's whole-track pass over the playing song (it has to be kept),
+ *   as it was and as it is: the heap's peak for each, and whether the samples and the analysis are the same.
  * - `--es aether.debug likecheck`: likes a song the account hasn't liked, then unlikes it. This phone's
  *   own Liked songs aren't touched.
  */
@@ -42,6 +44,14 @@ object SyncCheck {
                     val id = container.playback.state.value.current?.id ?: return@runCatching say("FAIL nothing in the queue")
                     app.aether.player.StreamSpeedCheck.measure(context.applicationContext, id).forEach(::say)
                     say("DONE speed")
+                }.onFailure { say("FAIL threw $it") }
+            }
+            // Automix's whole-track pass over the playing (kept) song, as it was and as it is (player/src/debug/AnalysisMemoryCheck).
+            "analysismem" -> container.scope.launch(Dispatchers.IO) {
+                runCatching {
+                    val id = container.playback.state.value.current?.id ?: return@runCatching say("FAIL nothing in the queue")
+                    app.aether.player.AnalysisMemoryCheck.measure(context.applicationContext, id).forEach(::say)
+                    say("DONE analysis memory")
                 }.onFailure { say("FAIL threw $it") }
             }
             "gonecheck" -> container.scope.launch(Dispatchers.IO) { runCatching { gone(container) }.onFailure { say("FAIL threw $it") } }

@@ -470,7 +470,10 @@ voice model open-unmix's UMX-HQ vocals (MIT), both as BitChord quantised them; O
   brought level, and a 400 ms equal-power crossfade hands the sound over. The first player plays on
   silent, following the copy, so the queue, position, session and lyrics stay put; Now Playing shows the
   copy's measured format and its source. At the next pause or seek the first player goes over to the copy
-  for good (`replaceMediaItem`, chosen afresh, unheard); a song that ends while carried plays its copy
+  for good (`replaceMediaItem` inside `ChosenSources.chooseAfresh`, so the song's source refuses to take the
+  item in place and Media3 makes it again, unheard; without it, Media3 kept the source, which always takes
+  the song's own item, and the song went back to its own audio after the pause, until 2026-12-13); a
+  song that ends while carried plays its copy
   from its next play. Paused when the copy arrives, it goes over at once; bit-perfect, a crossfade under
   way or under 15 s left, it waits for the next pause or seek. A copy that won't play isn't offered again
   for 10 minutes. The meters are pass-through steps after the equaliser (every byte goes out as it came)
@@ -570,6 +573,28 @@ voice model open-unmix's UMX-HQ vocals (MIT), both as BitChord quantised them; O
   measures the song a mix waits on first (`TrackAnalyzer` passes wait in line, the next song ahead of
   songs that were next before it; BitChord's single thread took them in order), and the dial's mark of
   the mix glides to a new plan, comes up where it appears and fades where it goes (`ClockDial` `MixArc`).
+- **The whole-track pass's memory (AETHER's, 2026-12-13).** BitChord's Pass 1 decodes the whole song to
+  mono at the container's rate, joins the decoder's pieces into one array (holding both), then resamples
+  to the analyzer's 11,025 Hz: about 100 MB at once for four minutes at 48 kHz, 200 MB at 96 kHz. On a
+  256 MB heap (a Galaxy A06, 3.1.0) that ran the process out; the analysis thread catches its own
+  `OutOfMemoryError`, so the crash surfaced on the main thread's next small allocation, Automix's tick.
+  AETHER resamples as it decodes (`AudioDecoder.decodeRegionAt`, `BlockResampler`): eight seconds at a
+  time, each block with twice the filter's reach either side and starting on a whole step of the rates'
+  ratio, so every output sample is exactly the one the whole song resampled at once gives
+  (`BlockResamplerTest`, against a Kotlin copy of `resampler.cpp`'s polyphase path). Rates without a
+  polyphase path, and a decoder that names its real rate only after a first buffer, are decoded whole as
+  before. Debug builds: `--es aether.debug analysismem` runs both over the playing kept song and prints
+  each one's heap peak and whether the samples and the analysis agree. The head and tail windows the models
+  read are kept as the decoder's 16-bit samples, one array per side, until whole (`PlanarPcm16`), and made
+  into floats a side at a time: 10 bytes a frame at the peak against BitChord's 16 (every buffer as floats,
+  then all joined), the floats the same to the bit. And the analyses held in memory are the 48 usable ones
+  asked for most recently, every failure besides (`RecentAnalyses`); BitChord's held every one made or
+  restored for the life of the process, some 50 KB each. One let go is read back from disk when asked for.
+- **What a song's window shows** (`ChosenSource.kt` `Retold`): the queue's own item, with its latest
+  words, as Media3's own sources do. It used to show a copy of the chosen child's item (the kept file's or
+  the lossless copy's address) with the words swapped in, built afresh on every read: hundreds a second
+  during a mix, and wherever an item was read back into a queue (`reconcileQueue`, arming the standby)
+  the song lost its own address and wasn't chosen afresh.
 - **What plays on** (`PlaybackService.topUp`, `Station`; BitChord's AutoPlay and `QueueBuilder`):
   in the engine, not on a screen, so a long listen with the app closed never runs dry. As each song
   begins (an Automix handoff included), ten songs are kept waiting after the listener's own, from the

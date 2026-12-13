@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [3.1.1] - 2026-12-13
+
+### Fixed
+- With Automix on, AETHER could close mid-song on phones with less memory (a Galaxy A06: "OutOfMemoryError"). Measuring a song read the whole of it at its own rate before bringing it down to the rate the measuring uses, about 100 MB at once for a four-minute song at 48 kHz and twice that for a 96 kHz file. It's now brought down a few seconds at a time as it's read, about a fifth of that at most, and the numbers measured are the same.
+- Songs Automix carried over to its other player went with the address of the copy they were playing from (a kept file, a lossless copy) instead of their own, so they weren't chosen afresh there. And asking what's playing no longer makes a new copy of the song each time, which Automix did several times a tick.
+- A better copy found mid-song (from one of your own sources) is what plays after the next pause or seek, as it was meant to be. After that pause the song went back to its own source's audio, while the copy's source was still named as the one you were hearing.
+- Automix keeps the measurements of the 48 songs it read most recently, not of every song since the app opened: a long listen no longer grows. The rest are read back from the phone when a song comes round again.
+- Measuring a song's opening and ending for the beat and voice models holds about 40% less while it reads them.
+
 ## [3.1.0] - 2026-11-25
 
 ### Fixed
@@ -173,7 +182,8 @@ The first release.
 - **Cards:** a metal charge card of your profile or any song, black or silver, at 1080 by 1920.
 - **Privacy:** no ads, no analytics, no tracking, no account and no server of ours.
 
-[Unreleased]: https://github.com/GHOSTxASR/AETHER/compare/v3.1.0...HEAD
+[Unreleased]: https://github.com/GHOSTxASR/AETHER/compare/v3.1.1...HEAD
+[3.1.1]: https://github.com/GHOSTxASR/AETHER/compare/v3.1.0...v3.1.1
 [3.1.0]: https://github.com/GHOSTxASR/AETHER/compare/v3.0.0...v3.1.0
 [3.0.0]: https://github.com/GHOSTxASR/AETHER/compare/v2.3.0...v3.0.0
 [2.3.0]: https://github.com/GHOSTxASR/AETHER/compare/v2.2.0...v2.3.0

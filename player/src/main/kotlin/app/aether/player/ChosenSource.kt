@@ -101,6 +101,29 @@ internal class ChosenSources(
 
     /** A manifest's pieces, fetched with the headers its source asked for. */
     private fun pieces(stream: Stream) = DefaultDataSource.Factory(context, AudioStore.http(env).setDefaultRequestProperties(stream.headers))
+
+    companion object {
+        /** Songs being chosen afresh right now ([chooseAfresh]), whichever player's sources they're in. */
+        private val afresh: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
+
+        /**
+         * Runs [replace], a `replaceMediaItem` of the song [mediaId], so the song is chosen again instead of
+         * being updated in place. Media3 keeps a source that says it can take the new item, and the song's
+         * own item, read back from the player, always can, so the song went on playing from what it had
+         * (a copy adopted mid-song was never heard after the pause that was to bring it in). Shared by every
+         * player's sources: after an Automix handoff the other player, with sources of its own, is playing.
+         */
+        fun <T> chooseAfresh(mediaId: String, replace: () -> T): T {
+            afresh += mediaId
+            try {
+                return replace()
+            } finally {
+                afresh -= mediaId
+            }
+        }
+
+        internal fun choosingAfresh(mediaId: String): Boolean = mediaId in afresh
+    }
 }
 
 /**
@@ -110,7 +133,7 @@ internal class ChosenSources(
  * looks for one.
  */
 @OptIn(UnstableApi::class)
-private class ChosenMediaSource(
+internal class ChosenMediaSource(
     private var item: MediaItem,
     private val scope: CoroutineScope,
     private val choose: suspend () -> MediaSource,
@@ -123,9 +146,11 @@ private class ChosenMediaSource(
 
     override fun getMediaItem(): MediaItem = item
 
-    // The same song told better (its artist found after it started): new words, the same sound.
+    // The same song told better (its artist found after it started): new words, the same sound. Not while
+    // it's being chosen afresh ([ChosenSources.chooseAfresh]): then it's made again, and chosen again.
     override fun canUpdateMediaItem(mediaItem: MediaItem): Boolean =
-        mediaItem.mediaId == item.mediaId && mediaItem.localConfiguration?.uri == item.localConfiguration?.uri
+        !ChosenSources.choosingAfresh(item.mediaId) &&
+            mediaItem.mediaId == item.mediaId && mediaItem.localConfiguration?.uri == item.localConfiguration?.uri
 
     override fun updateMediaItem(mediaItem: MediaItem) {
         item = mediaItem
@@ -176,12 +201,21 @@ private class ChosenMediaSource(
     }
 }
 
-/** A song's timeline wearing its item's latest words, over whatever address the copy plays from. */
+/**
+ * A song's timeline showing the song's own item, as the queue holds it with its latest words, over whatever
+ * address the copy plays from.
+ *
+ * The item itself, not a copy: this is read every time anything asks what's playing (Automix several times a
+ * tick, every 15 to 250 ms), and building a new item each time was hundreds a second during a mix. And the
+ * song's own address, not the copy's: the copy's (a kept file, a lossless copy's stream) went wherever the
+ * item was taken from the player, back into a queue (Automix copying the queue to its other player), where
+ * it no longer named the song, so the song wasn't chosen afresh. It's also what Media3's own sources show.
+ */
 @OptIn(UnstableApi::class)
 private class Retold(timeline: Timeline, private val item: MediaItem) : androidx.media3.exoplayer.source.ForwardingTimeline(timeline) {
     override fun getWindow(windowIndex: Int, window: Window, defaultPositionProjectionUs: Long): Window {
         super.getWindow(windowIndex, window, defaultPositionProjectionUs)
-        window.mediaItem = window.mediaItem.buildUpon().setMediaMetadata(item.mediaMetadata).setRequestMetadata(item.requestMetadata).build()
+        window.mediaItem = item
         return window
     }
 }
