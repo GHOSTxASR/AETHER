@@ -45,6 +45,9 @@ internal class OutputRoute(context: Context) {
         override fun onAudioDevicesRemoved(removedDevices: Array<out AudioDeviceInfo>) = refresh()
     }
 
+    /** The kind of output the music is going to, by name. */
+    val name: String get() = kind.name
+
     fun start() {
         audio?.registerAudioDeviceCallback(devices, Handler(Looper.getMainLooper()))
         refresh()

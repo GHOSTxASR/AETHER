@@ -181,6 +181,30 @@ class PrecisionAudioSinkTest {
     // claim being checked is that with nothing switched on, the numbers
     // arriving at AudioTrack are the numbers the decoder produced.
 
+    /** What a mix is timed by: where the song is being heard, in its own time, with no loop mix armed. */
+    @Test
+    fun `where the song is heard is published on its own timeline`() {
+        val delegate = FakeAudioSink()
+        val filter = TransitionFilterProcessor()
+        val sink = createSink(delegate, dspChain = DspChain(EqualiserProcessor(), filter, ReplayGainProcessor(), AudioMeter()))
+        sink.configure(AudioSink.AudioSinkConfig.Builder(rawFormat(C.ENCODING_PCM_16BIT)).build())
+        // The renderer's timebase starts a million seconds in; the song's own starts at nought.
+        val offset = 1_000_000_000_000L
+        sink.setOutputStreamOffsetUs(offset)
+        // Asked for 42.000 s, the first packet begins 13 ms on.
+        sink.handleBuffer(ByteBuffer.allocate(400).order(ByteOrder.nativeOrder()), offset + 42_013_000L, 1)
+        assertEquals(42_013_000L, filter.heard.firstUs)
+
+        delegate.positionUs = offset + 43_500_000L
+        sink.getCurrentPositionUs(false)
+        assertEquals(43_500.0, filter.heard.ms(System.nanoTime(), playing = false, speed = 1f)!!, 1e-6)
+
+        // A seek starts again: nothing of the old place is left to be believed.
+        sink.flush()
+        assertEquals(null, filter.heard.firstUs)
+        assertEquals(null, filter.heard.ms(System.nanoTime(), playing = false, speed = 1f))
+    }
+
     /** Every stage present but switched off, which is the shipping default. */
     private fun idleDspChain(
         equaliser: EqualiserProcessor = EqualiserProcessor(),

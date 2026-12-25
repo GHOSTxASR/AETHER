@@ -273,6 +273,31 @@ voice model open-unmix's UMX-HQ vocals (MIT), both as BitChord quantised them; O
   Measure without polling: each `framestats` dump makes the app's render thread answer, and dumping
   every half second caused stalls of 30 to 400 ms at that rhythm (idle Listen: 3.2% janky polled, 0.14%
   left alone). Reset, run the gesture, dump once.
+- **Capsule clipping** (`DrawBackdropModifier.kt`): HWUI repeatedly uploaded masks the size of
+  the dock bars on the A059. Inside the existing isolated layer, draw the rectangle minus the
+  continuous capsule with an even-odd path and DstOut. This removes only the corners, before
+  the highlight. The selector still samples the original glass export. Keep the layer isolated
+  so the cutout cannot erase the page. Both strengths of edge frost follow the dock in layout.
+  The default soft capsule shadow is recorded at half resolution on both axes. Its blur and
+  offset scale with the outline, leaving the lens, light and page sampling unchanged. The dock
+  spring settles to within 0.0008 of its travel to avoid a last step of several pixels.
+- **Page glass**: small controls and the two Library action tiles reuse static surface and rim
+  pictures in a 6 MiB LRU keyed by outline, tint, pixel size, density and layout direction.
+  Press light and selection stay with each control. Releasing glass only settles the press and stretch springs. Discover link tiles and the artist cards
+  in Profile draw each picture, fade and label in one isolated layer before cutting the
+  continuous corners. Keep the deck's motion outside that layer so the card moves as a unit.
+- **Now Playing**: the permanent keys use painted glass. The player draws directly until the
+  queue, Cast, lyrics or a menu needs its backdrop. Keep capture active through dismissal,
+  including an interrupted drag. The room behind the player has its own host and still supplies
+  the dock and the blur during expansion.
+  The dock's drag handler owns the entire pull from the mini player through release. The
+  dial's retained marks change as the hand crosses them. Its hand has a separate drawing.
+  A covered music video holds its frame. Paused and visible, it follows position changes
+  beyond the existing sync tolerance. Audio remains the clock.
+  The player and lyrics handles clear Android's mandatory top gesture inset. Their parents own
+  the drag and track velocity from displacement, since the sheet moves with the finger.
+  On a tap to open Up next, the list measures in quarters as it enters. Its final size and
+  the viewport on a drag or close are unchanged.
 - **Playback state** (`PlaybackConnection`): an event that changed only where the song is or how much
   is buffered isn't a new state (the position has its own flow), and a queue read again reuses the
   `Track` of every song whose name, artist and length are unchanged.
@@ -310,7 +335,7 @@ voice model open-unmix's UMX-HQ vocals (MIT), both as BitChord quantised them; O
   `primaryGenreName` for the most played artists, under the artist-art setting, and left out when unknown. Kinds of
   song come from titles. The card is drawn once at a fixed density, so it's always 1080 by 1920, and captured from a
   graphics layer; shared through a `FileProvider` copy, saved through the media store.
-- **The statue morph** (`core/designsystem/.../art/DotMorph.kt`): a programmable mesh (Android 14) of one quad per visible
+- **The dot morph** (`core/designsystem/.../art/DotMorph.kt`; Now Playing's covers, and Listen's statues to 3.1.1): a programmable mesh (Android 14) of one quad per visible
   dot. Dots are ranked by brightness in 24 equal shares, and within a share along a Hilbert curve, then paired by rank
   between the two prints. Built off the main thread before each change and dropped after; each frame is one uniform and
   one draw call. The dots use the halftone's lattice and tone, so the prints at either end hand over without a jump.
@@ -479,11 +504,13 @@ voice model open-unmix's UMX-HQ vocals (MIT), both as BitChord quantised them; O
   for 10 minutes. The meters are pass-through steps after the equaliser (every byte goes out as it came)
   and measure only while a copy is being lined up.
 - **When a song fails** (`PlaybackService.onPlayerError`, `YouTubeStreamResolver.forget`; after PODIUM's
-  `handleError`, which refreshes a refused stream once): any failure, not only a 403 or 410, is
-  recovered from where the song stopped, twice at most in a row (a song that plays a minute starts
-  over): a copy from one of the listener's sources gives way to the song's own stream, and the song's
-  own stream is resolved again. The app and format that failed aren't asked for that song for 10
-  minutes, so the walk finds another. Measured 2026-11-10 from India
+  `handleError`, which refreshes a refused stream once). Before audio opens, the player retries
+  transient lookups after 750 ms and 2.5 s. Offline, rate-limited and unavailable results stop
+  immediately. A lookup failure never invalidates a format or starts another recovery cycle.
+  Each YouTube client tries up to three eligible audio formats, reserving a place for AAC if offered.
+  A failed read resumes where the song stopped, twice at most until a minute of playback progress.
+  Connection failures and timeouts keep the selected format. Other read failures can drop a custom
+  copy or exclude the failed app and format for ten minutes, so the walk finds another. Measured 2026-11-10 from India
   (`./gradlew :sources:youtube:streamCheck -Pregion=IN -Pdiagnose=true`, or `-Pdiagnose=formats` for
   every format's two ends): `VISIONOS` served every song tried, age-restricted videos too; `ANDROID_VR`
   served the songs (ATV) and refused most videos; `IOS` refused all. BitChord and LastWave keep
@@ -884,3 +911,40 @@ voice model open-unmix's UMX-HQ vocals (MIT), both as BitChord quantised them; O
 - **The menu** is the shell's (`Actions.choices`), drawn above the frost and the dock like the page's ⋯ menu,
   so its glass samples the page and the touches round it only close it: it grows from the key's place on the
   screen, under it or, near the foot, over it.
+
+### Listen and local curation
+
+Home merges the initial feed and its continuations before allocating shelf items. Media identity
+uses kind and ID, or the destination for a link. Visible history shelves reserve their items
+before the remaining catalogue is shown. Shelf order and hidden IDs are local preferences.
+Rediscover and artist matches use at most 300 local plays and run off the UI thread. They do
+not submit a listening event or a recommendation query. A station starts only on selection.
+The transfer module restricts the song menu's public link to exportable catalogue IDs.
+
+
+### Matte sleeves
+
+The shared sleeve in Cards.kt uses a charcoal base and the cached monochrome Frost at low
+opacity. Its cover and frame use concentric continuous corners from Corners.kt. It does
+not use a backdrop, lens or glass rim. Edge refraction belongs to the parent row and still
+acts on the whole sleeve. Popovers and dialogs use the same continuous Large shape.
+
+## 17. Automix's ends, the widgets' sizes and the cub (2026-12-25)
+
+- **Where two songs meet** (`core/automix/.../EndMix.kt`, asked first by `planTransition`): every way out of one song
+  is weighed with every way into the next, over 2, 4, 8 and 16 bars, on beat lines fitted by least squares through the
+  model's beats at the end each song is used at. It costs two voices at once, singing cut or skipped, music thrown away,
+  stretch, a short mix and a jump in loudness. Where the tempi can't meet it's a 3 to 8 s handover whose bar lines cross
+  in the middle. It answers null when an end wasn't measured, and the rules that were there before decide. Found off
+  the main thread, once a pair (`prepareTransition`). Scored on a PC over the 8,742 mixable pairs of 97 songs, not by ear: on one beat
+  within 35 ms 12.0% to 29.6% of pairs, blended over 80 ms apart 12.0% to 0.1%, singing skipped at the next song's start
+  5.7 s to 0.5 s, singing cut from the end 1.8 s to 2.7 s (worse). Keys still play no part: the native key guess can't be trusted.
+- **Starting on time** (`player/.../automix/MixStart.kt`): Media3 reports its position about every 280 ms, so a mix could
+  start that late. The sink now says where the song is being heard and when it said so (`HeardClock`), the start is
+  timed to it, and how late each output really starts is measured and allowed for (`StartLag`, by kind of output).
+- **Widgets**: the shape goes by width and height (`WidgetSize`): the wide one only where its keys fit beside the cover.
+  A saved "playing" is believed only of this process; an empty player isn't told of until the queue has been put back.
+  The media notification opens Now Playing.
+- **The cub** (`app/.../ui/home/Panther.kt`): its film's push-in was undone, its table and tripod cropped away, and its
+  ending carried along its own motion into frame 0, so that the last frame is the first (54 dB apart once encoded). The
+  loop is apart from its player (`Reel`), and tested. The film is made only when Listen is still and the opening has landed.

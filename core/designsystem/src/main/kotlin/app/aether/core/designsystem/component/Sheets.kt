@@ -2,7 +2,6 @@
 
 package app.aether.core.designsystem.component
 
-import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.navigationBarsIgnoringVisibility
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.WindowInsets
@@ -10,9 +9,10 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.SpringSpec
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.fillMaxSize
@@ -65,6 +65,10 @@ import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import androidx.activity.compose.PredictiveBackHandler
+import app.aether.core.designsystem.glass.LocalReduceMotion
+import app.aether.core.designsystem.theme.VelocityWindow
+import kotlinx.coroutines.CancellationException
 
 /**
  * Something that opens by being dragged and closes the same way: a sheet, Now Playing, the lyrics.
@@ -142,18 +146,40 @@ class DragState internal constructor(
         settling = scope.launch(start = CoroutineStart.UNDISPATCHED) { anim.snapTo(0f) }
     }
 
+    /** Caught: held from exactly where it is. Whatever spring was carrying it is stopped by the next
+     * settle's snap, never by a stop that could arrive after that settle began. */
+    private fun take() {
+        settling?.cancel()
+        startedOpen = anim.value > 0.5f
+        raw = anim.value
+        held = raw
+        shut = false
+        holding = true
+    }
+
+    private var leantFrom = Float.NaN
+    private val leaning = VelocityWindow()
+
+    /**
+     * Under the system's back gesture, [progress] of its way: it gives with the thumb, less the further it's
+     * pulled (Apple's rubber band), so what Back is about to close is felt before it's let go. From there
+     * [hide] carries it on at the thumb's speed, or [show] brings it back. [nanos] is when the thumb was there.
+     */
+    fun lean(progress: Float, nanos: Long = System.nanoTime()) {
+        if (!holding) {
+            take()
+            leantFrom = raw
+            leaning.reset()
+        }
+        if (leantFrom.isNaN()) return
+        raw = (leantFrom * (1f - FluidSpring.rubberBand(progress.coerceIn(0f, 1f), 1f, LeanGive))).coerceIn(0f, 1f)
+        held = raw
+        leaning.add(nanos, raw)
+    }
+
     /** [dy] in pixels, down positive: dragging down closes, up opens. Applied at once. */
     fun dragBy(dy: Float) {
-        if (!holding) {
-            // Caught: held from exactly where it is. Whatever spring was carrying it is stopped by
-            // the next settle's snap, never by a stop that could arrive after that settle began.
-            settling?.cancel()
-            startedOpen = anim.value > 0.5f
-            raw = anim.value
-            held = raw
-            shut = false
-            holding = true
-        }
+        if (!holding) take()
         raw = (raw - dy / distance()).coerceAtLeast(0f)
         // Pulled past open, it stays open: a sheet is as tall as it is, and no taller.
         held = raw.coerceAtMost(1f)
@@ -185,7 +211,8 @@ class DragState internal constructor(
     private fun animate(to: Float, velocity: Float?) {
         val from = value
         val wasHeld = holding
-        val carried = velocity ?: if (wasHeld) 0f else anim.velocity
+        val carried = velocity ?: if (!wasHeld) anim.velocity else if (leantFrom.isNaN()) 0f else leaning.velocity()
+        leantFrom = Float.NaN
         settling?.cancel()
         if (to > 0f) shut = false
         settling = scope.launch(start = CoroutineStart.UNDISPATCHED) {
@@ -203,6 +230,9 @@ class DragState internal constructor(
     companion object {
         /** Over this, it's showing. */
         internal const val ShownFrom = 0.0005f
+
+        /** How readily it gives under the back gesture. */
+        private const val LeanGive = 0.35f
 
         /** Opening comes to rest with a cushion; closing doesn't bounce. */
         val OpenSpring: SpringSpec<Float> = Motion.fluid(0.44f, 0.86f, 0.0008f)
@@ -233,19 +263,42 @@ object Pull {
 }
 
 /**
+ * Back closes [state]. Under the system's gesture it gives a little with the thumb first ([DragState.lean]);
+ * let go, it closes from there, and taken back, it comes back up. Only while it's open or opening: a second
+ * Back as it closes goes on to what's beneath.
+ */
+@Composable
+fun BackCloses(state: DragState) {
+    val reduce = LocalReduceMotion.current
+    PredictiveBackHandler(enabled = state.target > 0f) { progress ->
+        try {
+            progress.collect { if (!reduce) state.lean(it.progress) }
+            state.hide()
+        } catch (e: CancellationException) {
+            if (state.holding) state.show()
+            throw e
+        }
+    }
+}
+
+/**
  * Vertical drags on this element move [state] with the finger, and a release lands it, flicks
  * included (velocity from Compose's tracker, which reads the last 100 ms of the finger). Give it to
  * whatever a sheet is pulled from, and to the sheet itself.
  */
 fun Modifier.dragsOpen(state: DragState): Modifier = this.pointerInput(state) {
     val tracker = VelocityTracker()
+    var distance = 0f
     detectVerticalDragGestures(
-        onDragStart = { tracker.resetTracking() },
+        onDragStart = { tracker.resetTracking(); distance = 0f },
         onDragEnd = { state.settle(tracker.calculateVelocity().y) },
         onDragCancel = { state.settle(0f) },
     ) { change, dy ->
         change.consume()
-        tracker.addPosition(change.uptimeMillis, change.position)
+        // A sheet translates with the pull. Its local pointer position can stand
+        // still during a fast flick, so track the same deltas that move the sheet.
+        distance += dy
+        tracker.addPosition(change.uptimeMillis, Offset(0f, distance))
         state.dragBy(dy)
     }
 }
@@ -299,8 +352,22 @@ fun Grabber(state: DragState, modifier: Modifier = Modifier, label: String = "Cl
         modifier
             .size(72.dp, touchHeight)
             .semantics { role = Role.Button; contentDescription = label; onClick(label) { state.hide(); true } }
-            .dragsOpen(state)
-            .pointerInput(state) { detectTapGestures { state.hide() } },
+            // The containing sheet, player or lyrics pane already owns the drag.
+            // Leave the down unconsumed and handle only a tap that stayed here.
+            .pointerInput(state) {
+                awaitEachGesture {
+                    val down = awaitFirstDown()
+                    while (true) {
+                        val change = awaitPointerEvent().changes.firstOrNull { it.id == down.id } ?: break
+                        if (change.isConsumed || (change.position - down.position).getDistance() > viewConfiguration.touchSlop) break
+                        if (!change.pressed) {
+                            change.consume()
+                            state.hide()
+                            break
+                        }
+                    }
+                }
+            },
         contentAlignment = Alignment.Center,
     ) {
         Box(
@@ -335,8 +402,7 @@ fun DragSheet(state: DragState, height: Dp = 620.dp, onClosed: () -> Unit = {}, 
     }
     if (!state.visible) return
     // Back closes the sheet on top, not what's under it (Up Next used to take Now Playing with it).
-    // Only while it's open or opening: a second Back as it closes goes on to what's beneath.
-    BackHandler(enabled = state.target > 0f) { state.hide() }
+    BackCloses(state)
     val nested = rememberSheetScroll(state)
     Box(Modifier.fillMaxSize()) {
         val travelPx = with(density) { height.toPx() }
@@ -354,14 +420,13 @@ fun DragSheet(state: DragState, height: Dp = 620.dp, onClosed: () -> Unit = {}, 
                 }
                 .pointerInput(state) { detectTapGestures { state.hide() } },
         )
-        BoxWithConstraints(Modifier.fillMaxSize(), contentAlignment = Alignment.BottomCenter) {
-            val travel = travelPx
-            SideEffect { state.travelPx = travel }
+        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.BottomCenter) {
+            SideEffect { state.travelPx = travelPx }
             Column(
                 Modifier
                     .fillMaxWidth()
                     .height(height)
-                    .graphicsLayer { translationY = (1f - state.value.coerceIn(0f, 1f)) * travel }
+                    .graphicsLayer { translationY = (1f - state.value.coerceIn(0f, 1f)) * travelPx }
                     .liquidGlass(Corners.Sheet, GlassWeight.Pane)
                     .nestedScroll(nested)
                     .dragsOpen(state),

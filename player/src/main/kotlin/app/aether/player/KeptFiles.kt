@@ -15,6 +15,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
@@ -39,13 +40,27 @@ class KeptFiles internal constructor(private val context: Context) {
     data class Entry(val track: Track, val uri: Uri, val name: String)
 
     private val store = File(context.filesDir, "kept-files.json")
-    private val _entries = MutableStateFlow(read())
-    val entries: StateFlow<Map<MediaId, Entry>> = _entries.asStateFlow()
+
+    // Read when it's first asked for, which [Downloads.start] does off the main thread as the app starts.
+    // Anyone who asks sooner waits for it: a kept song must never be answered for as one that isn't.
+    private val _entries by lazy { MutableStateFlow(read()) }
+    val entries: StateFlow<Map<MediaId, Entry>> by lazy { _entries.asStateFlow() }
 
     fun uriOf(id: MediaId): Uri? = _entries.value[id]?.uri
 
     /** Whether [uri] is one of AETHER's kept files (so the phone's own list doesn't show it twice). */
-    fun isKept(uri: String): Boolean = _entries.value.values.any { it.uri.toString() == uri }
+    fun isKept(uri: String): Boolean {
+        val now = _entries.value
+        val known = addresses?.takeIf { it.of === now } ?: Addresses(now).also { addresses = it }
+        return uri in known.all
+    }
+
+    /** Every kept file's address, made once for each list of them: the phone's songs are asked about one by one. */
+    private class Addresses(val of: Map<MediaId, Entry>) {
+        val all: Set<String> = of.values.mapTo(HashSet(of.size * 2)) { it.uri.toString() }
+    }
+
+    @Volatile private var addresses: Addresses? = null
 
     /**
      * [track]'s audio, kept in the app's store, written out as its own file in the Music folder, with
@@ -117,7 +132,7 @@ class KeptFiles internal constructor(private val context: Context) {
             }
             resolver.update(uri, ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }, null, null)
             val entry = Entry(track, uri, name)
-            _entries.value = _entries.value + (track.id to entry)
+            _entries.update { it + (track.id to entry) }
             write()
             entry
         } catch (e: Exception) {
@@ -147,7 +162,7 @@ class KeptFiles internal constructor(private val context: Context) {
     suspend fun forget(id: MediaId) = withContext(Dispatchers.IO) {
         val entry = _entries.value[id] ?: return@withContext
         runCatching { context.contentResolver.delete(entry.uri, null, null) }
-        _entries.value = _entries.value - id
+        _entries.update { it - id }
         write()
     }
 
@@ -157,7 +172,7 @@ class KeptFiles internal constructor(private val context: Context) {
             runCatching { context.contentResolver.openFileDescriptor(e.uri, "r")?.use { false } ?: true }.getOrDefault(true)
         }.keys
         if (gone.isEmpty()) return@withContext
-        _entries.value = _entries.value - gone
+        _entries.update { it - gone }
         write()
     }
 
@@ -205,6 +220,8 @@ class KeptFiles internal constructor(private val context: Context) {
         }.toMap()
     }.getOrDefault(emptyMap())
 
+    /** The list as it is now, one writer at a time: a song let go while another is being kept is never written back. */
+    @Synchronized
     private fun write() {
         val array = JSONArray()
         _entries.value.values.forEach { e ->

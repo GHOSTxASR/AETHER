@@ -14,7 +14,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.shape.RoundedCornerShape
+import app.aether.core.designsystem.theme.Corners
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
@@ -40,7 +40,6 @@ import app.aether.core.designsystem.component.quietClick
 import app.aether.core.designsystem.glass.GlassWeight
 import app.aether.core.designsystem.glass.liquidGlass
 import app.aether.core.designsystem.theme.Ink
-import app.aether.core.designsystem.theme.Motion
 import app.aether.core.designsystem.theme.Space
 import app.aether.core.designsystem.theme.Type
 import kotlin.math.roundToInt
@@ -86,7 +85,7 @@ class Choices {
  */
 @Composable
 fun ChoiceMenu(choices: Choices, footRoom: Dp) {
-    val shown by animateFloatAsState(if (choices.open) 1f else 0f, Motion.fluid(0.34f, 0.86f, 0.002f), label = "choices")
+    val shown by animateFloatAsState(if (choices.open) 1f else 0f, PaneComes, label = "choices")
     if (shown <= 0.002f) return
     BackHandler(enabled = choices.open) { choices.close() }
     var origin by remember { mutableStateOf(Offset.Zero) }
@@ -105,7 +104,7 @@ fun ChoiceMenu(choices: Choices, footRoom: Dp) {
                 val pivot = ((key.center.x - x) / pane.width.coerceAtLeast(1)).coerceIn(0f, 1f)
                 pane.placeWithLayer(x, y) {
                     alpha = shown.coerceIn(0f, 1f)
-                    val k = 0.82f + 0.18f * shown
+                    val k = PaneGrowsFrom + (1f - PaneGrowsFrom) * shown
                     scaleX = k
                     scaleY = k
                     transformOrigin = TransformOrigin(pivot, if (below) 0f else 1f)
@@ -121,7 +120,7 @@ private fun ChoicePane(choices: Choices) {
         Modifier
             .widthIn(min = 236.dp)
             .width(IntrinsicSize.Max)
-            .liquidGlass(RoundedCornerShape(24.dp), GlassWeight.Pane)
+            .liquidGlass(Corners.Large, GlassWeight.Pane)
             .padding(vertical = 8.dp),
     ) {
         choices.entries.forEach { c ->
@@ -129,8 +128,10 @@ private fun ChoicePane(choices: Choices) {
                 Modifier
                     .fillMaxWidth()
                     .quietClick {
-                        choices.close()
-                        c.onChoose()
+                        if (choices.open) {
+                            choices.close()
+                            c.onChoose()
+                        }
                     }
                     .padding(start = 22.dp, end = 20.dp, top = 15.dp, bottom = 15.dp),
                 verticalAlignment = Alignment.CenterVertically,

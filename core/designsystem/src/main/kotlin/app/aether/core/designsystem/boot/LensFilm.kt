@@ -16,6 +16,9 @@ import kotlin.math.PI
 internal object LensFilm {
     const val DURATION = 4f
 
+    /** From here on nothing moves: the oil has fallen flat and the type is the clean wordmark. */
+    const val STILL = 3.09f
+
     /** World units: the frame is 2 tall, y up; a narrow stage widens until this half-width fits. */
     const val CONTENT_HALF_WIDTH = 0.82f
 

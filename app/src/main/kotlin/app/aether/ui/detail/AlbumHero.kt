@@ -46,6 +46,9 @@ import app.aether.ui.LocalRoomsHidden
 import app.aether.ui.common.LocalContainer
 import app.aether.ui.pageLanded
 import app.aether.ui.placedWhile
+import app.aether.core.designsystem.theme.Space
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 
 /**
  * The head of an album's page, made as an artist's is: the cover the full width of the screen, printed
@@ -119,7 +122,8 @@ fun AlbumHero(page: AlbumPage, onArtist: (() -> Unit)?) {
             if (names.isNotEmpty()) {
                 // The same height with or without lettering, so nothing above it moves when it arrives.
                 Box(
-                    Modifier.height(LetteringSlot).then(if (onArtist != null) Modifier.quietClick(onArtist) else Modifier),
+                    // Said as well as seen: a picture of a name has none to read out.
+                    Modifier.height(LetteringSlot).then(if (onArtist != null) Modifier.quietClick(onArtist) else Modifier).semantics { if (logo != null) contentDescription = names },
                     contentAlignment = Alignment.Center,
                 ) {
                     Txt(
@@ -145,10 +149,11 @@ fun AlbumHero(page: AlbumPage, onArtist: (() -> Unit)?) {
                     }
                 }
             }
-            val details = listOfNotNull(album.subtitle, page.details).joinToString("   ")
+            // One kind of mark between facts, whoever put them together.
+            val details = listOfNotNull(album.subtitle, page.details).joinToString(" • ").replace(" • ", "  ·  ")
             if (details.isNotBlank()) {
                 Spacer(Modifier.height(6.dp))
-                Strapline(details, Modifier.padding(horizontal = 20.dp), color = Color.White.copy(alpha = 0.78f))
+                Strapline(details, Modifier.padding(horizontal = Space.edge), color = Color.White.copy(alpha = 0.78f))
             }
         }
     }
@@ -161,11 +166,18 @@ private const val CoverPx = 1440
 private val LetteringSlot = 46.dp
 private val LetteringTallest = 40.dp
 
-/** Dark enough at the top for the back key, and falling away to the page's black under the words. */
-private val CoverFade = Brush.verticalGradient(
-    0f to Color.Black.copy(alpha = 0.4f),
-    0.22f to Color.Transparent,
+/** The top of a head's picture: dark enough that the back key's arrow is seen on a white one, and gone by the middle. */
+internal val KeyShade = arrayOf(
+    0f to Color.Black.copy(alpha = 0.64f),
+    0.13f to Color.Black.copy(alpha = 0.54f),
+    0.24f to Color.Black.copy(alpha = 0.32f),
+    0.34f to Color.Black.copy(alpha = 0.11f),
     0.44f to Color.Transparent,
+)
+
+/** Dark at the top for the back key, and falling away to the page's black under the words. */
+private val CoverFade = Brush.verticalGradient(
+    *KeyShade,
     0.64f to Color.Black.copy(alpha = 0.55f),
     0.82f to Color.Black.copy(alpha = 0.86f),
     1f to Color.Black,

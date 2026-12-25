@@ -7,6 +7,8 @@ import android.graphics.Paint
 import android.graphics.RuntimeShader
 import android.graphics.Shader
 import android.os.Build
+import android.util.Half
+import android.view.WindowManager
 import androidx.annotation.RequiresApi
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
@@ -19,18 +21,21 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.ShaderBrush
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.graphics.drawscope.CanvasDrawScope
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.Density
@@ -42,70 +47,140 @@ import app.aether.core.designsystem.component.Wordmark
 import app.aether.core.designsystem.component.drawLightCross
 import app.aether.core.designsystem.glass.LocalReduceMotion
 import app.aether.core.designsystem.theme.Ink
-import kotlinx.coroutines.delay
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Deferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
 import kotlin.math.ceil
+import kotlin.math.exp
 import kotlin.math.floor
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.pow
 import kotlin.math.roundToInt
 
+/** The wordmark stands at least this long before the film gives way, and no longer than [LongestRestMs] for what follows it. */
+private const val RestMs = 480f
+private const val StillFilmRestMs = 900f
+private const val LongestRestMs = 1_800f
+
+/** Frames this close together, and this many of them, and whatever was being made under the wordmark is made. */
+private const val OnTimeMs = 20f
+private const val CalmFrames = 4
+
 /**
  * The cold-start sting (the liquid-lens recording and its export): the cross of light under a
  * swelling dome of oil, then AETHER under a long low lens, decoding out of type. [speed] runs the
- * 4-second film faster; a tap skips it; reduced motion shows only its last frame.
+ * 4-second film faster; a tap skips to its last frame; reduced motion shows only that.
+ *
+ * While it moves the film has the phone to itself. [onStill] says the wordmark stands clean and nothing
+ * will move again: what comes next is made then, under it, where a long frame can't be seen. The film
+ * gives way ([onFinished]) once the wordmark has been read, what follows is [ready], and frames are
+ * coming on time again.
  */
 @Composable
-fun LiquidLensBoot(onFinished: () -> Unit, modifier: Modifier = Modifier, speed: Float = 1.2f) {
+fun LiquidLensBoot(onStill: () -> Unit, ready: () -> Boolean, onFinished: () -> Unit, modifier: Modifier = Modifier, speed: Float = 1.2f) {
     val finish by rememberUpdatedState(onFinished)
+    val stands by rememberUpdatedState(onStill)
+    val isReady by rememberUpdatedState(ready)
     val reduce = LocalReduceMotion.current
+    var skipped by remember { mutableStateOf(false) }
+
+    suspend fun rest(atLeastMs: Float) {
+        stands()
+        val from = withFrameNanos { it }
+        var last = from
+        var calm = 0
+        while (true) {
+            val now = withFrameNanos { it }
+            calm = if ((now - last) / 1e6f <= OnTimeMs && isReady()) calm + 1 else 0
+            last = now
+            val rested = (now - from) / 1e6f
+            if (rested >= LongestRestMs || calm >= CalmFrames && (rested >= atLeastMs || skipped)) break
+        }
+        finish()
+    }
+
+    val skip = Modifier.pointerInput(Unit) { detectTapGestures { skipped = true } }
     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
         // No runtime shaders: the mark simply rises out of the dark.
         val alpha = remember { Animatable(0f) }
         LaunchedEffect(Unit) {
             alpha.animateTo(1f, tween(900))
-            delay(600)
-            finish()
+            rest(RestMs)
         }
-        Box(modifier.fillMaxSize().background(Ink.Black), contentAlignment = Alignment.Center) { Wordmark(Modifier.alpha(alpha.value)) }
+        Box(modifier.fillMaxSize().background(Ink.Black).then(skip), contentAlignment = Alignment.Center) { Wordmark(Modifier.graphicsLayer { this.alpha = alpha.value }) }
         return
     }
     val context = LocalContext.current
-    val kit = remember { BootKit(context.applicationContext) }
+    var kit by remember { mutableStateOf<BootKit?>(null) }
     var t by remember { mutableFloatStateOf(if (reduce) LensFilm.DURATION else 0f) }
+    var still by remember { mutableStateOf(reduce) }
     LaunchedEffect(Unit) {
+        kit = BootFilm.kit(context)
         if (!reduce) {
+            // Its first frame is black, and the phone's graphics compile the lens for it: the clock starts
+            // after that, or the drop would have swelled half way before the next frame came.
+            repeat(2) { withFrameNanos { } }
             val start = withFrameNanos { it }
-            while (t < LensFilm.DURATION) withFrameNanos { now -> t = min(LensFilm.DURATION, (now - start) / 1e9f * speed) }
+            while (t < LensFilm.STILL && !skipped) withFrameNanos { now -> t = min(LensFilm.STILL, (now - start) / 1e9f * speed) }
+            t = LensFilm.DURATION
+            still = true
         }
-        delay(if (reduce) 900 else 450)
-        finish()
+        rest(if (reduce) StillFilmRestMs else RestMs)
     }
     Canvas(
         modifier
             .fillMaxSize()
+            // Its last frame is a picture: drawn once and kept, however long it's carried about.
+            .graphicsLayer { compositingStrategy = if (still) CompositingStrategy.Offscreen else CompositingStrategy.Auto }
             .background(Ink.Black)
-            .pointerInput(Unit) { detectTapGestures { finish() } },
-    ) { kit.draw(this, t) }
+            .then(skip),
+    ) { kit?.draw(this, t) }
+}
+
+/** What the film is drawn with, made off the main thread as the app opens ([prepare]), so that its first frame has nothing to build. */
+object BootFilm {
+    private var making: Deferred<Any>? = null
+
+    /** [context] is the activity's: the film is set for the window it has. */
+    fun prepare(context: Context) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU || making != null) return
+        val app = context.applicationContext
+        val window = context.getSystemService(WindowManager::class.java).currentWindowMetrics.bounds
+        making = CoroutineScope(Dispatchers.Default).async { BootKit(app).also { it.ready(window.width().toFloat(), window.height().toFloat()) } }
+    }
+
+    /** The film's kit, once it's made. It's the film's alone, and let go of with it. */
+    @RequiresApi(Build.VERSION_CODES.TIRAMISU)
+    internal suspend fun kit(context: Context): BootKit {
+        prepare(context)
+        return (making!!.await() as BootKit).also { making = null }
+    }
 }
 
 @RequiresApi(Build.VERSION_CODES.TIRAMISU)
-private class BootKit(private val context: Context) {
+internal class BootKit(context: Context) {
     private val shader = RuntimeShader(LENS_SHADER)
     private val atlas = GlyphAtlas.charset(context, GlyphAtlas.TYPE_CHARSET, bold = true)
     private val atlasShader = BitmapShader(atlas.bitmap, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP)
-    private var marks: List<Mark>? = null
-    private var marksFor: Size? = null
-    private val floor = TypeFloor(atlas)
+    private val spectrum = BitmapShader(spectrum(), Shader.TileMode.CLAMP, Shader.TileMode.CLAMP).apply { filterMode = BitmapShader.FILTER_MODE_LINEAR }
+    private val marks = listOf(Mark.symbol(LensFilm.SYMBOL), Mark.wordmark(context, LensFilm.WORDMARK))
+    private val floors = marks.map { TypeFloor(atlas) }
+
+    /** The type under both marks as they stand, set for a window of this size. */
+    fun ready(width: Float, height: Float) {
+        val aspect = width / height
+        marks.forEachIndexed { i, mark -> floors[i].build(aspect, LensFilm.viewHalf(aspect), mark, mark.rect) }
+    }
 
     fun draw(scope: androidx.compose.ui.graphics.drawscope.DrawScope, t: Float) = with(scope) {
-        if (marks == null || marksFor != size) {
-            marks = listOf(Mark.symbol(LensFilm.SYMBOL, density), Mark.wordmark(context, LensFilm.WORDMARK))
-            marksFor = size
-        }
         val index = if (t >= LensFilm.WORDMARK.start) 1 else 0
         val shot = LensFilm.SHOTS[index]
-        val mark = marks!![index]
+        val mark = marks[index]
+        val floor = floors[index]
         val local = t - shot.start
         val f = LensFilm.frame(shot, local)
         val look = shot.look
@@ -126,13 +201,17 @@ private class BootKit(private val context: Context) {
         shader.setFloatUniform("markRect", rect[0], rect[1], rect[2], rect[3])
         shader.setFloatUniform("markSize", mark.full.width.toFloat(), mark.full.height.toFloat())
         shader.setFloatUniform("ink", 0.93f, 0.947f, 1f)
-        shader.setFloatUniform("floorCol", 0.0012f, 0.0014f, 0.002f)
+        shader.setFloatUniform("floorCol", 0f, 0f, 0f)
         shader.setFloatUniform("depth", look.depth)
         shader.setFloatUniform("ior", look.ior)
         shader.setFloatUniform("dispersion", f.dispersion)
         shader.setFloatUniform("knee", look.dispersionKnee)
         shader.setFloatUniform("slopeCap", look.maxSlope)
         shader.setFloatUniform("samples", 8f)
+        shader.setInputBuffer("spectrumStrip", spectrum)
+        // World units are two to the picture's height at least, more where it's narrow.
+        val unit = size.height / (2f * half)
+        shader.setFloatUniform("pxPerUnit", unit)
         shader.setFloatUniform("reflectAmt", f.reflect)
         shader.setFloatUniform("softbox", look.softbox)
         shader.setFloatUniform("walls", look.horizon)
@@ -165,8 +244,36 @@ private class BootKit(private val context: Context) {
         shader.setFloatUniform("fade", f.fade)
         shader.setFloatUniform("saturation", look.saturation)
         shader.setFloatUniform("blackLevel", look.black)
-        drawRect(ShaderBrush(shader))
+        // Only as far as the oil reaches, its ring's waves with it. The rest is the floor in the dark.
+        val reach = (f.radius * max(1f, f.aspect) + if (f.ring > 0f) f.ringReach + 3f * look.ringWidth + 0.05f else 0.02f) * unit
+        val x = size.width / 2f + shot.dome.centerX * unit
+        val y = size.height / 2f - shot.dome.centerY * unit
+        val left = max(0f, floor(x - reach))
+        val top = max(0f, floor(y - reach))
+        drawRect(ShaderBrush(shader), Offset(left, top), Size(min(size.width, ceil(x + reach)) - left, min(size.height, ceil(y + reach)) - top))
     }
+}
+
+/**
+ * What the eye makes of each wavelength from 0.38 to 0.72 microns, as linear sRGB (which goes below zero
+ * for the purest colours): the CIE's 1931 observer, in the fits of Wyman, Sloan and Shirley (2013).
+ */
+@RequiresApi(Build.VERSION_CODES.TIRAMISU)
+private fun spectrum(): Bitmap {
+    fun bell(x: Float, mu: Float, s1: Float, s2: Float): Float = ((x - mu) / (if (x < mu) s1 else s2)).let { exp(-0.5f * it * it) }
+    val texels = ByteBuffer.allocateDirect(256 * 8).order(ByteOrder.nativeOrder())
+    for (i in 0 until 256) {
+        val l = 380f + 340f * i / 255f
+        val x = 1.056f * bell(l, 599.8f, 37.9f, 31f) + 0.362f * bell(l, 442f, 16f, 26.7f) - 0.065f * bell(l, 501.1f, 20.4f, 26.2f)
+        val y = 0.821f * bell(l, 568.8f, 46.9f, 40.5f) + 0.286f * bell(l, 530.9f, 16.3f, 31.1f)
+        val z = 1.217f * bell(l, 437f, 11.8f, 36f) + 0.681f * bell(l, 459f, 26f, 13.8f)
+        texels.putShort(Half.toHalf(3.2406f * x - 1.5372f * y - 0.4986f * z))
+        texels.putShort(Half.toHalf(-0.9689f * x + 1.8758f * y + 0.0415f * z))
+        texels.putShort(Half.toHalf(0.0557f * x - 0.2040f * y + 1.0570f * z))
+        texels.putShort(Half.toHalf(1f))
+    }
+    texels.rewind()
+    return Bitmap.createBitmap(256, 1, Bitmap.Config.RGBA_F16).also { it.copyPixelsFromBuffer(texels) }
 }
 
 /**
@@ -217,10 +324,10 @@ private class Mark(val full: Bitmap, val rect: FloatArray) {
         const val TEXELS_PER_UNIT = 1400f
 
         /** The cross of light, square. */
-        fun symbol(shot: LensFilm.Shot, density: Float): Mark {
+        fun symbol(shot: LensFilm.Shot): Mark {
             val px = (TEXELS_PER_UNIT * shot.slotH).roundToInt()
             val image = ImageBitmap(px, px)
-            CanvasDrawScope().draw(Density(density), LayoutDirection.Ltr, androidx.compose.ui.graphics.Canvas(image), Size(px.toFloat(), px.toFloat())) {
+            CanvasDrawScope().draw(Density(1f), LayoutDirection.Ltr, androidx.compose.ui.graphics.Canvas(image), Size(px.toFloat(), px.toFloat())) {
                 drawLightCross(intensity = 1.25f)
             }
             return fit(image.asAndroidBitmap(), shot)
@@ -285,7 +392,8 @@ private class TypeFloor(private val atlas: GlyphAtlas) {
     var originX = 0f; var originY = 0f; var cellW = 1f; var cellH = 1f; var cols = 1; var rows = 1
     var shader: BitmapShader? = null
     private var bitmap: Bitmap? = null
-    private var key: String? = null
+    private var pixels = IntArray(0)
+    private val built = FloatArray(4) { Float.NaN }
     private val dot = atlas.chars.indexOf('.').coerceAtLeast(0)
 
     fun build(aspect: Float, half: Float, mark: Mark, rect: FloatArray) {
@@ -297,11 +405,10 @@ private class TypeFloor(private val atlas: GlyphAtlas) {
         originY = floor(-hh / cellH) * cellH
         cols = ceil(2 * hw / cellW).toInt() + 2
         rows = ceil(2 * hh / cellH).toInt() + 2
-        val k = "$cols|$rows|${rect.joinToString()}|${System.identityHashCode(mark)}"
-        if (k == key) return
-        key = k
-        val empty = (0xFF shl 24) or (dot shl 16)
-        val pixels = IntArray(cols * rows) { empty }
+        if (rect.contentEquals(built) && bitmap?.width == cols && bitmap?.height == rows) return
+        rect.copyInto(built)
+        if (pixels.size != cols * rows) pixels = IntArray(cols * rows)
+        pixels.fill((0xFF shl 24) or (dot shl 16))
         val footprint = 2f * GlyphAtlas.CIRCLE_RADIUS * cellW
         val cx0 = max(0, floor((rect[0] - originX) / cellW).toInt() - 1)
         val cx1 = min(cols - 1, ceil((rect[0] + rect[2] - originX) / cellW).toInt() + 1)

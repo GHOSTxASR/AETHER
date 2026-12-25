@@ -7,7 +7,6 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -48,18 +47,23 @@ import app.aether.ui.LocalActions
 import app.aether.ui.Route
 import app.aether.ui.common.Colophon
 import app.aether.ui.common.LocalContainer
-import app.aether.ui.common.TrackList
 import app.aether.ui.common.rememberPageListState
 import app.aether.ui.detail.BackLine
 import app.aether.ui.detail.SleeveHead
 import app.aether.ui.detail.sleeveTracks
+import app.aether.ui.RowsPerFrame
 import app.aether.ui.rememberStagedRows
+import app.aether.ui.shelvesOf
 import app.aether.ui.common.ListOrder
 import app.aether.ui.common.OrderBy
 import app.aether.ui.common.OrderKey
 import app.aether.ui.common.inOrder
+import app.aether.ui.common.rememberDerived
 import app.aether.ui.common.rememberOrdering
 import app.aether.ui.common.Ordering
+import app.aether.ui.common.ShelfSpace
+import app.aether.ui.common.halfPage
+import app.aether.ui.detail.UnderKeys
 
 /** A folder on a shelf: how it looks and where it opens. */
 internal class PhoneCard(val preview: FolderPreview, val route: Route)
@@ -135,7 +139,7 @@ internal fun rememberPhoneMusic(): PhoneMusic {
     val songs by phone.songs.collectAsStateWithLifecycle()
     val folders by phone.folders.collectAsStateWithLifecycle()
     val selection by phone.selection.collectAsStateWithLifecycle()
-    val entries by container.downloads.entries.collectAsStateWithLifecycle()
+    val entries = container.downloads.entries.collectAsStateWithLifecycle()
     val request = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         allowed = granted
         container.settings.markAsked(phone.permission)
@@ -148,7 +152,8 @@ internal fun rememberPhoneMusic(): PhoneMusic {
     }
     // The first to ask has the phone looked at; so does a permission that has just been given.
     LaunchedEffect(allowed) { if (songs == null || (allowed && folders == null)) phone.refresh() }
-    val kept = remember(entries) { entries.values.filter { it.status == Downloads.Status.Kept }.map { it.track } }
+    // New only when a song is, not each second one is coming down.
+    val kept by rememberDerived { entries.value.values.filter { it.status == Downloads.Status.Kept }.map { it.track } }
     return remember(allowed, songs, folders, selection, kept) {
         PhoneMusic(
             allowed = allowed,
@@ -166,9 +171,9 @@ internal fun rememberPhoneMusic(): PhoneMusic {
 /** Folders, two to a row, each one opening on the next level down. */
 private fun LazyListScope.folderGrid(cards: List<PhoneCard>) {
     items(cards.chunked(2), key = { it.first().preview.key }) { pair ->
-        Row(Modifier.separate().fillMaxWidth().padding(horizontal = Space.edge, vertical = 12.dp), horizontalArrangement = Arrangement.SpaceBetween) {
-            pair.forEach { FolderLink(it.preview, it.route) }
-            if (pair.size == 1) Spacer(Modifier.width(168.dp))
+        Row(Modifier.separate().fillMaxWidth().padding(horizontal = Space.edge, vertical = 10.dp), horizontalArrangement = Arrangement.spacedBy(ShelfSpace.Between)) {
+            val half = halfPage()
+            pair.forEach { FolderLink(it.preview, it.route, width = half) }
         }
     }
 }
@@ -192,19 +197,19 @@ private fun ChooseFolders() {
 }
 
 /** The Library's shelf of the phone's own music. */
-internal fun LazyListScope.phoneShelf(music: PhoneMusic, ordering: Ordering) {
+internal fun LazyListScope.phoneShelf(music: PhoneMusic, ordering: Ordering, play: (List<Track>, Int) -> Unit) {
     when {
         !music.allowed -> item { AllowMusic(music) }
         !music.scanned -> item { Loading() }
         else -> {
             val tracks = music.tracksIn(ordering.order)
             if (tracks.isNotEmpty()) {
-                item { PlayRow(tracks) }
+                item { PlayRow(tracks, Modifier.padding(bottom = UnderKeys)) }
                 item(key = "order:phone") { OrderKey(ordering, Modifier.padding(bottom = 6.dp)) }
             }
             folderGrid(music.foldersIn(foldersInside("", music.chosen), ordering.order).map(music::card))
             item { ChooseFolders() }
-            if (tracks.isNotEmpty()) item { TrackList(tracks, playContext = tracks) }
+            sleeveTracks(tracks, keyPrefix = "phone") { i -> play(tracks, i) }
         }
     }
 }
@@ -216,10 +221,8 @@ internal fun LazyListScope.phoneShelf(music: PhoneMusic, ordering: Ordering) {
  */
 @Composable
 fun OnThisPhoneScreen(path: String) {
-    val container = LocalContainer.current
     val actions = LocalActions.current
     val music = rememberPhoneMusic()
-    val playback by container.playback.state.collectAsStateWithLifecycle()
     val here = FolderSelection.normalize(path)
     val root = here.isEmpty()
     val name = if (root) "On this phone" else here.removeSuffix("/").substringAfterLast('/')
@@ -230,6 +233,7 @@ fun OnThisPhoneScreen(path: String) {
         if (root) (music.kept + music.tracksIn(order)).distinctBy { it.id } else music.songsIn(order).filter { it.folder.startsWith(here) }.map { it.track }
     }
     val songsHere = remember(music, here, order) { music.songsIn(order).filter { it.folder == here }.map { it.track } }
+    val play: (Int) -> Unit = { i -> actions.play(songsHere, i) }
     val cards = remember(music, here, order) {
         buildList { if (root && music.kept.isNotEmpty()) add(music.keptCard); music.foldersIn(foldersInside(here, music.chosen), order).forEach { add(music.card(it)) } }
     }
@@ -245,7 +249,7 @@ fun OnThisPhoneScreen(path: String) {
                 preview?.files ?: tracks.take(3).map { FolderFile(it.title, it.artwork) },
             ) { if (tracks.isNotEmpty()) PlayRow(tracks) }
         }
-        // Made a row a frame while the page arrives (a row of two folders counts as one), shown once it has.
+        // Made a few rows a frame while the page arrives (a row of two folders counts as a frame's worth).
         val n = staged.value
         if (n <= 0) return@LazyColumn
         when {
@@ -257,13 +261,13 @@ fun OnThisPhoneScreen(path: String) {
             }
             else -> {
                 val folderRows = (cards.size + 1) / 2
-                if (songsHere.size > 1 || cards.size > 1) item(key = "order") { OrderKey(ordering, Modifier.padding(top = 10.dp, bottom = 24.dp)) }
-                folderGrid(cards.take(n.coerceAtMost(Int.MAX_VALUE / 2) * 2))
-                if (n != Int.MAX_VALUE && n <= folderRows) return@LazyColumn
+                if (songsHere.size > 1 || cards.size > 1) item(key = "order") { OrderKey(ordering, Modifier.padding(bottom = if (cards.isEmpty()) UnderKeys else 6.dp)) }
+                folderGrid(cards.take(shelvesOf(n).coerceAtMost(Int.MAX_VALUE / 2) * 2))
+                if (n != Int.MAX_VALUE && shelvesOf(n) <= folderRows) return@LazyColumn
                 if (root && !music.allowed) item { AllowMusic(music) }
                 if (root && music.allowed) item { ChooseFolders() }
-                val left = if (n == Int.MAX_VALUE) Int.MAX_VALUE else n - folderRows
-                sleeveTracks(songsHere.take(left), playing = playback.current?.id, isPlaying = playback.isPlaying, keyPrefix = "t") { i -> actions.play(songsHere, i) }
+                val left = if (n == Int.MAX_VALUE) Int.MAX_VALUE else n - folderRows * RowsPerFrame
+                sleeveTracks(songsHere, keyPrefix = "t", count = left, onPlay = play)
             }
         }
         if (n == Int.MAX_VALUE) item(key = "colophon") { Colophon() }
@@ -275,11 +279,11 @@ fun OnThisPhoneScreen(path: String) {
 fun KeptScreen() {
     val container = LocalContainer.current
     val actions = LocalActions.current
-    val entries by container.downloads.entries.collectAsStateWithLifecycle()
-    val playback by container.playback.state.collectAsStateWithLifecycle()
+    val entries = container.downloads.entries.collectAsStateWithLifecycle()
     // Shared with the Library's Kept: one list, one order.
     val ordering = rememberOrdering("kept", ListOrder.Songs)
-    val kept = remember(entries, ordering.order) { entries.values.filter { it.status == Downloads.Status.Kept }.map { it.track }.inOrder(ordering.order, OrderBy.Songs) }
+    val kept by rememberDerived(ordering) { entries.value.values.filter { it.status == Downloads.Status.Kept }.map { it.track }.inOrder(ordering.order, OrderBy.Songs) }
+    val play: (Int) -> Unit = { i -> actions.play(kept, i) }
     val preview = folderPreview(KeptKey)
     val staged = rememberStagedRows()
     LazyColumn(Modifier.fillMaxSize(), state = rememberPageListState(), contentPadding = PaddingValues(bottom = 0.dp)) {
@@ -296,8 +300,8 @@ fun KeptScreen() {
         if (n <= 0) return@LazyColumn
         if (kept.isEmpty()) item { Notice("Nothing kept yet", "Hold a song and choose Keep on this phone. Kept songs play without a connection.") }
         else {
-            if (kept.size > 1) item(key = "order") { OrderKey(ordering, Modifier.padding(top = 10.dp, bottom = 30.dp)) }
-            sleeveTracks(kept.take(n), playing = playback.current?.id, isPlaying = playback.isPlaying, keyPrefix = "t") { i -> actions.play(kept, i) }
+            if (kept.size > 1) item(key = "order") { OrderKey(ordering, Modifier.padding(bottom = UnderKeys)) }
+            sleeveTracks(kept, keyPrefix = "t", count = n, onPlay = play)
         }
         if (n == Int.MAX_VALUE) item(key = "colophon") { Colophon() }
     }

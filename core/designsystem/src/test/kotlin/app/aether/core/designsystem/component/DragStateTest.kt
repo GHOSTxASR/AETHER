@@ -97,6 +97,45 @@ class DragStateTest {
         assertTrue(sheet.value > DragState.ShownFrom)
     }
 
+    /** The thumb goes [to] of the back gesture's way in ten frames. */
+    private fun thumb(to: Float) = (1..10).forEach { sheet.lean(to * it / 10f, nanos = now + it * 8_333_333L) }
+
+    @Test fun `under the back gesture it gives, less the further it's pulled, and never closes by itself`() {
+        open()
+        thumb(0.5f)
+        val half = sheet.value
+        thumb(1f)
+        val whole = sheet.value
+        assertTrue(half < 1f && whole < half, "it follows the thumb")
+        assertTrue(half - whole < 1f - half, "and gives less the further it goes")
+        assertTrue(whole > 0.6f && sheet.visible, "without closing")
+    }
+
+    @Test fun `the back gesture let go, it closes from under the thumb`() {
+        open()
+        thumb(0.8f)
+        val left = sheet.value
+        sheet.hide()
+        frame()
+        frame()
+        assertTrue(sheet.value < left && sheet.value > 0.3f, "from where it was, not from the top: ${sheet.value}")
+        runOut()
+        assertFalse(sheet.visible)
+        assertEquals(0f, sheet.value)
+    }
+
+    @Test fun `the back gesture taken back, it comes back up and stays`() {
+        open()
+        thumb(0.8f)
+        sheet.show()
+        runOut { assertTrue(sheet.visible, "never gone on the way") }
+        assertEquals(1f, sheet.value)
+        assertFalse(sheet.holding)
+        // The next gesture starts from all of it again.
+        thumb(0.1f)
+        assertTrue(sheet.value > 0.9f)
+    }
+
     @Test fun `put away at once and opened, it shows`() {
         open()
         intoTheBounce()

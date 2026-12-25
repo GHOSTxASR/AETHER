@@ -1,6 +1,11 @@
 package app.aether.core.transfer
 
 import java.net.URI
+import app.aether.core.model.MediaId
+
+/** Local paths and custom stream identifiers must never enter the share chooser. */
+fun publicTrackLink(id: MediaId): String? =
+    if (id.source == "ytm") YouTubeLinks.videoId(id.value)?.let(YouTubeLinks::link) else null
 
 /**
  * The YouTube video a link names, from any of the shapes people paste: music.youtube.com and

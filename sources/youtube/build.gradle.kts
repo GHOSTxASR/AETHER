@@ -33,8 +33,26 @@ tasks.register<JavaExec>("streamCheck") {
     description = "Resolves YouTube Music streams live and checks both ends of each serve audio."
     classpath = sourceSets["test"].runtimeClasspath
     mainClass.set("app.aether.sources.youtube.StreamCheckKt")
-    // -Pids=a,b  -Pregion=IN  -Pcount=12  -Pdiagnose=true
-    args = listOf("ids", "region", "count", "diagnose").mapNotNull { name -> project.findProperty(name)?.let { "$name=$it" } }
+    // -Pids=a,b  -Pregion=IN  -Pcount=12  -Pdiagnose=true|formats|internet|guests  -Pothers=c+d
+    args = listOf("ids", "region", "count", "diagnose", "others").mapNotNull { name -> project.findProperty(name)?.let { "$name=$it" } }
+}
+
+// What a search answers live: both halves of it, and what's suggested as it's typed (needs the network).
+// ./gradlew :sources:youtube:searchCheck -Pq="flashing lights kanye west" -Pregion=IN  (several with |)
+tasks.register<JavaExec>("searchCheck") {
+    group = "verification"
+    classpath = sourceSets["test"].runtimeClasspath
+    mainClass.set("app.aether.sources.youtube.SearchCheckKt")
+    args = listOf("region", "q", "guests").mapNotNull { name -> project.findProperty(name)?.let { "$name=$it" } }
+}
+
+// How fast a music video's pictures come, asked for whole and in ranges (needs the network).
+// ./gradlew :sources:youtube:videoCheck -Pids=a,b -Pseconds=12 -Pheight=720
+tasks.register<JavaExec>("videoCheck") {
+    group = "verification"
+    classpath = sourceSets["test"].runtimeClasspath
+    mainClass.set("app.aether.sources.youtube.VideoSpeedCheckKt")
+    args = listOf("ids", "region", "seconds", "height").mapNotNull { name -> project.findProperty(name)?.let { "$name=$it" } }
 }
 
 // Opens every "See all" on Home live and says what each holds (needs the network).

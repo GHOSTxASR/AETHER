@@ -29,7 +29,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
+import app.aether.core.designsystem.theme.retainedClip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
@@ -168,7 +168,7 @@ fun ArtistDeck(artists: List<ArtistStat>, faces: Faces, modifier: Modifier = Mod
             }
         }
 
-        Box(Modifier.fillMaxWidth().aspectRatio(0.8f)) {
+        Box(Modifier.fillMaxWidth().aspectRatio(0.94f)) {
             val front = order.take(3)
             (front + cards.indices.filter { cards[it].out && it !in front }).forEach { index ->
                 val card = cards[index]
@@ -238,12 +238,12 @@ fun ArtistDeck(artists: List<ArtistStat>, faces: Faces, modifier: Modifier = Mod
 @Composable
 private fun ArtistFace(a: ArtistStat, rank: Int, of: Int, faces: Faces) {
     val face by produceState(faces.cached(a), a.name) { value = faces.of(a) }
-    Box(Modifier.fillMaxSize().clip(Corners.Large).background(Ink.Coal)) {
+    Box(Modifier.fillMaxSize().retainedClip(Corners.Large).background(Ink.Coal)) {
         val picture = face?.picture ?: Artwork.None
         if (!picture.isEmpty) TreatedArtwork(picture, ArtTreatment.Monochrome(contrast = 1.14f, grain = 0f), Modifier.fillMaxSize(), sizeHintPx = 1080)
         Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0f to Color.Black.copy(alpha = 0.34f), 0.2f to Color.Transparent, 0.52f to Color.Transparent, 1f to Color.Black.copy(alpha = 0.94f))))
         Strapline("Nº ${rank + 1} of $of", Modifier.align(Alignment.TopStart).padding(18.dp), color = Color.White)
-        Column(Modifier.align(Alignment.BottomStart).fillMaxWidth().padding(horizontal = 20.dp, vertical = 20.dp)) {
+        Column(Modifier.align(Alignment.BottomStart).fillMaxWidth().padding(start = 20.dp, end = 20.dp, bottom = 46.dp)) {
             val logo = face?.logo
             if (logo != null) {
                 Picture(

@@ -18,6 +18,11 @@ import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import app.aether.core.model.AlbumPage
+import app.aether.core.model.MediaId
+import app.aether.core.model.Outcome
+import kotlin.test.assertIs
+import okhttp3.OkHttpClient
 
 /**
  * An album filed by its music videos plays as its songs. KR$NA's "Yours Truly" as YouTube Music answered
@@ -86,6 +91,23 @@ class SongVersionsTest {
         // The skits weren't on the album's shelf: each asked for alone, by its title and artist, then its title.
         assertEquals("Yours Truly KR\$NA", service.searched.first())
         assertTrue(service.searched.containsAll(listOf("VOTP SKIT 1 KR\$NA", "VOTP SKIT 1", "VOTP SKIT 4 KR\$NA")))
+    }
+
+    @Test fun `it can be read before its songs are looked for, each in the place it keeps`() = runBlocking {
+        val service = Service()
+        val yt = music(service)
+        val source = YouTubeSource(yt, YouTubeStreamResolver(OkHttpClient()))
+        val id = MediaId.of("ytm", "MPREb_rCFkGykwhLD")
+        val early = mutableListOf<AlbumPage>()
+        var searched = -1
+        val whole = assertIs<Outcome.Ok<AlbumPage>>(source.album(id) { page -> early += page; searched = service.searched.size }).value
+
+        assertEquals(1, early.size, "given once")
+        assertEquals(0, searched, "before anything is looked for")
+        assertEquals(early[0].album, whole.album)
+        assertEquals(early[0].tracks.size, whole.tracks.size)
+        early[0].tracks.zip(whole.tracks).forEach { (was, now) -> assertEquals(asSongs[was.id.key] ?: was.id.key, now.id.key, "${was.title} in its place") }
+        assertEquals(whole, assertIs<Outcome.Ok<AlbumPage>>(source.album(id)).value, "and asked for plainly, it's the whole page")
     }
 
     @Test fun `asked again, it asks nothing`() = runBlocking {

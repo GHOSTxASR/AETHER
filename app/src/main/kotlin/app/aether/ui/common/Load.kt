@@ -7,9 +7,19 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import app.aether.Container
 import app.aether.core.model.Outcome
 import app.aether.core.model.SourceError
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Deferred
+import kotlinx.coroutines.async
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withTimeoutOrNull
 
 val LocalContainer = staticCompositionLocalOf<Container> { error("No container") }
 
@@ -55,17 +65,86 @@ class Catalog(private val ttlMs: Long = 15 * 60 * 1000L, private val capacity: I
 
     /** Everything: after signing in or out, every page is the account's (or the guest's) afresh. */
     @Synchronized
-    fun clear() { map.clear() }
+    fun clear() {
+        map.clear()
+        ahead.clear()
+    }
+
+    private val ahead = HashMap<String, Deferred<Outcome<Any?>>>()
+
+    /**
+     * Asks for a page's data before the page is there: Home's, while the opening film has the screen.
+     * [rememberLoad] takes that answer over, or waits for it, instead of asking a second time.
+     */
+    @Synchronized
+    fun <T> askAhead(key: String, scope: CoroutineScope, load: suspend () -> Outcome<T>) {
+        if (peek<T>(key) == null && key !in ahead) ahead[key] = scope.async { load() }
+    }
+
+    /** The answer to what was asked ahead for [key], once; null where nothing was. */
+    @Suppress("UNCHECKED_CAST")
+    internal suspend fun <T> answerAhead(key: String): Outcome<T>? = synchronized(this) { ahead.remove(key) }?.await() as Outcome<T>?
+}
+
+/** What Home's own page, unfiltered, is known by in the [Catalog]. */
+const val HomeKey = "home:"
+
+/**
+ * Whether asking again could do any good by itself: there was no connection, or the service had a bad
+ * moment. What it refused for a reason, it would refuse again; and one that's busy is left alone.
+ */
+internal val SourceError.passes: Boolean
+    get() = this == SourceError.Offline || this == SourceError.Network || this is SourceError.Server
+
+/** How long a page that failed waits before asking again by itself. Three times; then only for something to change. */
+private val AskAgainMs = longArrayOf(4_000, 15_000, 60_000)
+
+/**
+ * Waits until a page that failed is worth asking for again. [ready] is whether there's a connection and
+ * AETHER is on screen: with it, after [afterMs]; without it, or once it's gone, as soon as it's back.
+ */
+internal suspend fun untilWorthAsking(ready: Flow<Boolean>, afterMs: Long?) {
+    val now = ready.distinctUntilChanged()
+    val gone = if (afterMs == null) now.first { !it } else withTimeoutOrNull(afterMs) { now.first { !it } }
+    if (gone != null) now.first { it }
+}
+
+/** Whether there's a connection and AETHER is on screen, followed: when a page may ask for things by itself. */
+@Composable
+internal fun rememberReady(): Flow<Boolean> {
+    val online = LocalContainer.current.online.now
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    return remember(online, lifecycle) { combine(online, lifecycle.currentStateFlow) { up, at -> up && at.isAtLeast(Lifecycle.State.STARTED) } }
 }
 
 /**
- * Loads [key]'s data once (or takes it from the catalog), and offers a retry. The state survives
- * recomposition; leaving and coming back reads the catalog. Not [enabled], nothing is asked for
- * (what's already in the catalog still shows).
+ * Asks until there's an answer, or a refusal that would only be repeated. A page whose first request met
+ * a connection still waking up had stayed empty until it was touched (Home, for a whole session); now it
+ * says what's wrong and mends itself, the notice staying up until there's something to show instead.
+ */
+internal suspend fun <T> askUntilAnswered(ready: Flow<Boolean>, ask: suspend () -> Outcome<T>, show: (Load<T>) -> Unit) {
+    var asked = 0
+    while (true) {
+        when (val answer = ask()) {
+            is Outcome.Ok -> return show(Load.Ready(answer.value))
+            is Outcome.Err -> {
+                show(answer.error.explain())
+                if (!answer.error.passes) return
+            }
+        }
+        untilWorthAsking(ready, AskAgainMs.getOrNull(asked++))
+    }
+}
+
+/**
+ * Loads [key]'s data once (or takes it from the catalog), and offers a retry; a failure that may pass is
+ * tried again by itself ([askUntilAnswered]). The state survives recomposition; leaving and coming back
+ * reads the catalog. Not [enabled], nothing is asked for (what's already in the catalog still shows).
  */
 @Composable
 fun <T> rememberLoad(key: String, enabled: Boolean = true, load: suspend () -> Outcome<T>): Pair<Load<T>, () -> Unit> {
     val catalog = LocalContainer.current.catalog
+    val ready = rememberReady()
     val attempt = remember(key) { mutableIntStateOf(0) }
     val state: MutableState<Load<T>> = remember(key) {
         mutableStateOf(catalog.peek<T>(key)?.let { Load.Ready(it) } ?: Load.Loading)
@@ -74,9 +153,9 @@ fun <T> rememberLoad(key: String, enabled: Boolean = true, load: suspend () -> O
         if (!enabled) return@LaunchedEffect
         if (state.value is Load.Ready && attempt.intValue == 0) return@LaunchedEffect
         state.value = Load.Loading
-        state.value = when (val r = load()) {
-            is Outcome.Ok -> { catalog.put(key, r.value); Load.Ready(r.value) }
-            is Outcome.Err -> r.error.explain()
+        askUntilAnswered(ready, { catalog.answerAhead<T>(key) ?: load() }) {
+            if (it is Load.Ready) catalog.put(key, it.value)
+            state.value = it
         }
     }
     return state.value to { attempt.intValue++ }

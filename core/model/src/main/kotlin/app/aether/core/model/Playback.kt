@@ -59,9 +59,20 @@ data class PlaybackState(
     val outputDevice: String? = null,
     /** True only when the phone has confirmed a bit-perfect path to [outputDevice]. */
     val bitPerfect: Boolean = false,
+    /** Whether the listener means it to be playing, though it may still be loading. */
+    val wanted: Boolean = false,
 ) {
     val current: Track? get() = queue.getOrNull(index)
     val isPlaying: Boolean get() = status == PlaybackStatus.PLAYING
+
+    /**
+     * Whether the play key says pause: a song is sounding, or will be as soon as it's here (it's loading,
+     * or it was just moved along). Read off [isPlaying], the key said play for as long as a song took to load.
+     */
+    val pausable: Boolean get() = wanted && when (status) {
+        PlaybackStatus.PLAYING, PlaybackStatus.LOADING, PlaybackStatus.BUFFERING, PlaybackStatus.SEEKING -> true
+        else -> false
+    }
     val hasMedia: Boolean get() = current != null
     val upcoming: List<Track> get() = if (index < 0) queue else queue.drop(index + 1)
 }

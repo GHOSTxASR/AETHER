@@ -6,7 +6,7 @@ Built around the sound. Unlike anything you've used.
 </p>
 
 <p align="center">
-  <a href="https://github.com/GHOSTxASR/AETHER/releases/latest/download/AETHER.v3.1.1.apk"><img alt="Download the APK" src="https://img.shields.io/badge/Download-APK-ffffff?style=for-the-badge&labelColor=000000" /></a>
+  <a href="https://github.com/GHOSTxASR/AETHER/releases/latest/download/AETHER.v3.2.apk"><img alt="Download the APK" src="https://img.shields.io/badge/Download-APK-ffffff?style=for-the-badge&labelColor=000000" /></a>
   <a href="https://github.com/GHOSTxASR/AETHER/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/GHOSTxASR/AETHER?style=for-the-badge&labelColor=000000&color=ffffff" /></a>
   <a href="LICENSE"><img alt="License: GPL-3.0" src="https://img.shields.io/badge/License-GPL--3.0-ffffff?style=for-the-badge&labelColor=000000" /></a>
   <img alt="Android 10 or later" src="https://img.shields.io/badge/Android-10%2B-ffffff?style=for-the-badge&labelColor=000000" />
@@ -26,7 +26,7 @@ Built around the sound. Unlike anything you've used.
   <img src="docs/images/card-song.jpg" width="24%" alt="A song card in black metal">
 </p>
 
-AETHER is made the way a fine watch is made: every part considered, nothing there for show. Pure black. One glass. Three typefaces. The only colour on the screen comes from the music you're playing.
+AETHER is made the way a fine watch is made: every part considered, nothing there for show. Pure black. One glass. Three typefaces. The only colour on the screen comes from the music you're playing, and from a panther's eyes.
 
 It plays all of YouTube Music and your own files through an audio path that reports exactly what it measured, in an interface no other music app looks or moves like.
 
@@ -34,7 +34,7 @@ It plays all of YouTube Music and your own files through an audio path that repo
 
 ## Download
 
-1. Download **[AETHER v3.1.1.apk](https://github.com/GHOSTxASR/AETHER/releases/latest/download/AETHER.v3.1.1.apk)** from the latest release.
+1. Download **[AETHER v3.2.apk](https://github.com/GHOSTxASR/AETHER/releases/latest/download/AETHER.v3.2.apk)** from the latest release.
 2. Open it on your phone. Android asks once to allow installs from your browser or file manager.
 3. Open AETHER and press play.
 
@@ -64,7 +64,7 @@ Needs Android 10 or later. Every release is signed with the same key, so new ver
 
 ## Nothing else does this
 
-**Statues that rearrange themselves.** Behind Listen stand twelve figures from antiquity, printed in halftone. Every nine seconds, each dot lifts, crosses the screen and lands as part of the next god, with the face arriving last.
+**A panther cub at the door.** Across the top of Listen lies a cub in diamonds and onyx, on black glass. It looks round, flicks its tail, settles, and rests ten seconds before it moves again.
 
 **A dial, in place of a progress bar.** Now Playing is an instrument: an arc of fine marks and a red needle you take in your hand.
 

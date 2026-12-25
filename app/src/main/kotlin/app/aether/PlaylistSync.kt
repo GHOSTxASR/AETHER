@@ -141,7 +141,7 @@ class PlaylistSync(
         }
         // A playlist deleted here takes its tie with it; its copy in the account stays.
         scope.launch {
-            library.playlistsWithPreview().collect { lists ->
+            library.playlists.collect { lists ->
                 val here = lists.map { playlist(it.id) }.toSet()
                 val gone = links.value.keys.filter { it.startsWith(LOCAL) && it !in here }
                 if (gone.isNotEmpty()) change { it - gone.toSet() }
@@ -384,7 +384,7 @@ class PlaylistSync(
         if (key == LIKED) library.likedIds.map { it }
         else {
             val id = key.removePrefix(LOCAL).toLong()
-            combine(library.entries(id).map { e -> e.map { it.track.id.value } }, library.playlist(id).map { it?.title }) { ids, title -> ids to title }
+            combine(library.songIds(id), library.playlist(id).map { it?.title }) { ids, title -> ids to title }
         }
 
     // --- When it can't be done ----------------------------------------------------------------------------

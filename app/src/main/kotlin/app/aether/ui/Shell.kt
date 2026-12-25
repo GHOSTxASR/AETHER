@@ -11,11 +11,9 @@ import androidx.compose.foundation.layout.statusBarsIgnoringVisibility
 import androidx.compose.foundation.layout.windowInsetsPadding
 import app.aether.ui.player.KeepList
 import app.aether.core.designsystem.component.Pull
-import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Arrangement
@@ -38,6 +36,8 @@ import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.snapshotFlow
+import kotlinx.coroutines.flow.collectLatest
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.Stable
@@ -47,7 +47,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
-import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -57,7 +56,6 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
-import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.layout.boundsInRoot
@@ -120,6 +118,8 @@ import app.aether.core.model.Playlist
 import app.aether.core.model.Podcast
 import app.aether.core.model.Track
 import app.aether.ui.common.LocalContainer
+import app.aether.ui.common.LocalSongMarks
+import app.aether.ui.common.rememberSongMarks
 import app.aether.ui.common.PageCornerMenu
 import app.aether.ui.menu.TrackMenu
 import app.aether.update.UpdateSheet
@@ -137,8 +137,6 @@ import kotlin.math.max
 import kotlin.math.min
 import androidx.compose.ui.graphics.TransformOrigin
 import app.aether.core.designsystem.component.GlassCircle
-import app.aether.core.designsystem.component.Frost
-import app.aether.core.model.Artwork
 import android.os.Build
 import androidx.compose.ui.unit.DpOffset
 import app.aether.core.designsystem.glass.GlassQuality
@@ -173,6 +171,8 @@ import app.aether.core.designsystem.motion.Becoming
 import app.aether.ui.player.Growth
 import app.aether.ui.player.PlayerFrame
 import app.aether.ui.player.PlayerWindow
+import androidx.activity.compose.PredictiveBackHandler
+import kotlinx.coroutines.CancellationException
 
 /** What any screen can ask of the app: go somewhere, play something, act on a track. */
 @Stable
@@ -194,8 +194,24 @@ class Actions(
     /** The open page's menu, drawn by the shell in the top corner above the frost, as the back key is. */
     val corner = app.aether.ui.common.PageCorner()
 
+    // Profile owns the dialogs and export data. The shell places its keys above the frost.
+    var editProfile by mutableStateOf<(() -> Unit)?>(null)
+    var exportProfile by mutableStateOf<(() -> Unit)?>(null)
+
+    /**
+     * The way back from something open on a room's first page (Discover's search): the key in the corner,
+     * the same one and in the same place as on every page you go back from. Null with nothing open.
+     */
+    var stepBack by mutableStateOf<(() -> Unit)?>(null)
+
+    /** Opens the dock, folded away by reading down a page: for a page that shows another of its own faces, from its top. */
+    var showDock: () -> Unit = {}
+
     /** The menu a key on a page opened (a list's orders): drawn by the shell, above the frost and the dock. */
     val choices = app.aether.ui.common.Choices()
+
+    /** What the open page has put over everything (a question, a sheet of its own): the shell draws that too. */
+    val overlays = app.aether.ui.common.Overlays()
 
     /**
      * Opens a folder's page: the page grows out of the folder in [slot] and the folder flies to its head,
@@ -213,6 +229,7 @@ class Actions(
      */
     fun go(route: Route) {
         choices.close()
+        overlays.closeAll()
         if (menu.visible) menu.hide()
         if (player.visible) player.hide()
         nav.open(route)
@@ -247,6 +264,9 @@ class Actions(
      * song found by searching is followed by its radio, not by other songs with the same name.
      */
     fun playRadio(track: Track) = play(listOf(track.copy(context = null)))
+
+    /** A touch on a song, anywhere it's listed: the one that's on pauses or goes on, as its mark shows; any other is played by [play]. */
+    inline fun touch(track: Track, play: () -> Unit) = if (playback.state.value.current?.id == track.id) playback.toggle() else play()
 
     fun shuffle(tracks: List<Track>) {
         if (tracks.isEmpty()) return
@@ -355,20 +375,34 @@ fun Shell() {
             app.aether.MainActivity.NowPlayingAsked.value = false
         }
     }
-    // Every new page starts with the dock open.
-    LaunchedEffect(nav.current) { dock.unfold() }
+    // Every new page starts with the dock open. Where you are is followed from here, not read while the
+    // shell is composed: every change of room or page had composed the whole of it again.
+    LaunchedEffect(dock) {
+        actions.showDock = dock::unfold
+        snapshotFlow { nav.current }.collect { dock.unfold() }
+    }
 
-    BackHandler(enabled = update.visible || keeps.visible || menu.visible || player.visible || nav.canGoBack) {
-        when {
-            update.visible -> update.hide()
-            keeps.visible -> keeps.hide()
-            menu.visible -> menu.hide()
-            player.visible -> player.hide()
-            else -> nav.back()
+    val backs by remember { derivedStateOf { update.visible || keeps.visible || menu.visible || player.visible || nav.canGoBack } }
+    val deep by remember { derivedStateOf { nav.depth > 1 } }
+    PredictiveBackHandler(enabled = backs) { progress ->
+        // Now Playing, with nothing over it, gives a little under the thumb before it folds into its pill.
+        val pulled = player.takeIf { !reduce && it.visible && it.target > 0f && !update.visible && !keeps.visible && !menu.visible }
+        try {
+            progress.collect { pulled?.lean(it.progress) }
+            when {
+                update.visible -> update.hide()
+                keeps.visible -> keeps.hide()
+                menu.visible -> menu.hide()
+                player.visible -> player.hide()
+                else -> nav.back()
+            }
+        } catch (e: CancellationException) {
+            if (pulled?.holding == true) pulled.show()
+            throw e
         }
     }
 
-    CompositionLocalProvider(LocalActions provides actions) {
+    CompositionLocalProvider(LocalActions provides actions, LocalSongMarks provides rememberSongMarks(container)) {
         BoxWithConstraints(Modifier.fillMaxSize()) {
             val screen = with(density) { maxHeight.toPx() }
             val screenWidth = with(density) { maxWidth.toPx() }
@@ -423,7 +457,7 @@ fun Shell() {
                     ) {
                         // What moves by itself on a page rests while anything is over it: the blur under
                         // Now Playing and the frost under a sheet are made from a page that holds still.
-                        Pages(nav, actions.flight, dock.watcher, paused = { player.visible || menu.visible || keeps.visible || update.visible })
+                        Pages(nav, actions.flight, dock.watcher, paused = { player.visible || menu.visible || keeps.visible || update.visible || actions.overlays.up })
                     }
                 },
                 overlay = {
@@ -434,7 +468,7 @@ fun Shell() {
                     // under the finger.
                     Box(Modifier.fillMaxSize().placedWhile { !hidden }) {
                         Box(Modifier.fillMaxSize().placedWhile { !frostUnderVeil }) {
-                            EdgeBlur(Edge.Top, top + 64.dp)
+                            EdgeBlur(Edge.Top) { top + 64.dp }
                             DockFrost(dock, playback.hasMedia)
                             // Above the frost, so it stays sharp; it rides with Home's page all the same.
                             DayCorner(nav, arrival, top, screenWidth)
@@ -451,15 +485,32 @@ fun Shell() {
                                 BackdropVeil(amount = { player.value }, coveredFrom = { screen })
                             }
                         }
-                        Corner(nav, player)
-                        SettingsKey(nav, screenWidth)
-                        PageCornerMenu(actions.corner, shown = nav.depth > 1 && !player.visible)
+                        Corner(nav, player, actions)
+                        RoomKey(nav, Tab.Library, screenWidth, Alignment.TopStart, Glyph.History, "History") {
+                            nav.open(Route.History)
+                        }
+                        RoomKey(nav, Tab.Library, screenWidth, Alignment.TopEnd, Glyph.Gear, "Settings") {
+                            nav.open(Route.Settings)
+                        }
+                        actions.exportProfile?.let {
+                            RoomKey(nav, Tab.Profile, screenWidth, Alignment.TopStart, Glyph.Share, "Export card", it)
+                        }
+                        actions.editProfile?.let {
+                            RoomKey(nav, Tab.Profile, screenWidth, Alignment.TopEnd, Glyph.Edit, "Edit name", it)
+                        }
+                        PageCornerMenu(actions.corner, shown = deep && !player.visible)
                         Box(Modifier.fillMaxSize().placedWhile { !dockUnderPlayer }) {
                             Dock(nav, playback, player, dock, grows)
                         }
                         // Now Playing rising puts a menu away; over the dock, so a touch on it only closes the menu.
-                        LaunchedEffect(player.visible) { if (player.visible) actions.choices.close() }
+                        LaunchedEffect(player.visible) {
+                            if (player.visible) {
+                                actions.choices.close()
+                                actions.overlays.closeAll()
+                            }
+                        }
                         app.aether.ui.common.ChoiceMenu(actions.choices, footRoom = 170.dp)
+                        app.aether.ui.common.OverlayHost(actions.overlays)
                     }
                     // Now Playing stays made once there's a song, and stays in the picture, shut to nothing
                     // while it's down: not drawn, not touchable, and not let go. Taken out of the picture,
@@ -565,17 +616,18 @@ fun Shell() {
 }
 
 /**
- * The top corner: on a page deeper than a room's first, the way back, a round key of glass. (The
- * day's capsule belongs to Home's page now, and scrolls away with it.) As Now Playing rises the
+ * The top corner: on a page deeper than a room's first, or with a search on, the way back, a round key of
+ * glass. (The day's capsule belongs to Home's page now, and scrolls away with it.) As Now Playing rises the
  * key's arrow turns to point down; Now Playing's own close key, pointing down, takes its place.
  */
 @Composable
-private fun BoxScope.Corner(nav: Navigator, player: DragState) {
+private fun BoxScope.Corner(nav: Navigator, player: DragState, actions: Actions) {
     val liquid = rememberLiquidState()
     val haptics = LocalHaptics.current
     val reduce = LocalReduceMotion.current
     // Kept made, and placed only while it's there: the key isn't built again each time a page opens.
-    val shown by animateFloatAsState(if (nav.depth > 1) 1f else 0f, KeyArrives, label = "back")
+    val deep by remember { derivedStateOf { nav.depth > 1 || (nav.tab == Tab.Discover && actions.stepBack != null) } }
+    val shown by animateFloatAsState(if (deep) 1f else 0f, KeyArrives, label = "back")
     val there by remember { derivedStateOf { shown > 0.004f } }
     Box(
         Modifier
@@ -593,7 +645,15 @@ private fun BoxScope.Corner(nav: Navigator, player: DragState) {
             .size(44.dp)
             .semantics { role = Role.Button; contentDescription = "Back" }
             .liquidGlass(Corners.Pill, GlassWeight.Key, liquid)
-            .liquidTouch(liquid, reduce) { haptics.light(); if (player.visible) player.hide() else nav.back() },
+            .liquidTouch(liquid, reduce) {
+                haptics.light()
+                val step = actions.stepBack
+                when {
+                    player.visible -> player.hide()
+                    nav.depth > 1 || step == null -> nav.back()
+                    else -> step()
+                }
+            },
         contentAlignment = Alignment.Center,
     ) {
         Icon(Glyph.Back, Modifier.graphicsLayer { rotationZ = -90f * player.value.coerceIn(0f, 1f) }, size = 18.dp)
@@ -665,8 +725,16 @@ private val KeyArrives = Motion.fluid(0.34f, 0.82f, 0.002f)
 @Composable
 private fun BoxScope.DayCorner(nav: Navigator, arrival: Arrival, statusTop: Dp, screenWidth: Float) {
     val density = LocalDensity.current
+    val haptics = LocalHaptics.current
+    val travel = remember(density) { with(density) { 40.dp.toPx() } }
     val shown by animateFloatAsState(if (nav.depthOf(Tab.Listen) == 1) 1f else 0f, Motion.fluid(0.3f, 1f, 0.002f), label = "day")
-    val there by remember { derivedStateOf { shown > 0.004f && nav.rail.showing(Tab.Listen) } }
+    // Gone from sight, it isn't there to be touched either.
+    val there by remember {
+        derivedStateOf {
+            val scroll = arrival.homeScroll
+            shown > 0.004f && nav.rail.showing(Tab.Listen) && (scroll == null || (scroll() ?: Int.MAX_VALUE) < travel)
+        }
+    }
     DayCapsule(
         Modifier
             .align(Alignment.TopStart)
@@ -675,10 +743,11 @@ private fun BoxScope.DayCorner(nav: Navigator, arrival: Arrival, statusTop: Dp, 
                 val scrolled = arrival.homeScroll?.invoke() ?: 0
                 IntOffset(Space.edge.roundToPx(), (statusTop + 6.dp).roundToPx() - scrolled)
             }
-            .onGloballyPositioned { arrival.corner = it.boundsInRoot() }
+            // Only the film asks where it is, and only until it has landed on it: after that, telling it
+            // was work on every frame Home was scrolled or slid.
+            .onGloballyPositioned { if (arrival.cornerAlpha < 1f) arrival.corner = it.boundsInRoot() }
             .graphicsLayer {
                 val scrolled = arrival.homeScroll?.invoke()
-                val travel = with(density) { 40.dp.toPx() }
                 // The film lands on the capsule before Home has reported; then it's Home's scroll that decides.
                 val fade = when {
                     arrival.homeScroll == null -> if (arrival.cornerAlpha < 1f) 1f else 0f
@@ -688,18 +757,31 @@ private fun BoxScope.DayCorner(nav: Navigator, arrival: Arrival, statusTop: Dp, 
                 alpha = arrival.cornerAlpha * fade * shown.coerceIn(0f, 1f)
                 translationX = nav.rail.offset(Tab.Listen) * screenWidth
             },
+        onClick = {
+            haptics.light()
+            nav.open(Route.History)
+        },
     )
 }
 
-/** The day's capsule itself: a small capsule of grey glass with AETHER's cross of light and the day in small grey capitals. */
+/**
+ * The day's capsule itself: a small capsule of grey glass with AETHER's cross of light and the day in
+ * small grey capitals. It's glass, so it can be touched: [onClick], the day's listening.
+ */
 @Composable
-internal fun DayCapsule(modifier: Modifier = Modifier, backdrop: Backdrop? = LocalGlassBackdrop.current) {
+internal fun DayCapsule(modifier: Modifier = Modifier, backdrop: Backdrop? = LocalGlassBackdrop.current, onClick: (() -> Unit)? = null) {
     val day = remember { dayLine(LocalDate.now()) }
+    val liquid = rememberLiquidState()
+    val reduce = LocalReduceMotion.current
     Row(
         modifier
             .height(32.dp)
-            .semantics { contentDescription = "AETHER. $day" }
-            .liquidGlass(Corners.Pill, GlassWeight.Key, tint = Ash, backdrop = backdrop)
+            .semantics {
+                contentDescription = if (onClick == null) "AETHER. $day" else "$day. Listening history"
+                if (onClick != null) role = Role.Button
+            }
+            .liquidGlass(Corners.Pill, GlassWeight.Key, liquid, tint = Ash, backdrop = backdrop)
+            .then(if (onClick == null) Modifier else Modifier.liquidTouch(liquid, reduce, onTap = onClick))
             .padding(start = 5.dp, end = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -712,29 +794,32 @@ internal fun DayCapsule(modifier: Modifier = Modifier, backdrop: Backdrop? = Loc
 /** The grey the corner capsule's glass is tinted. */
 private val Ash = Color(0xFF3A3A3A)
 
-/**
- * The way to Settings on Library's first page: a key of glass in the top corner, above the frost so
- * it stays sharp. It rides in and out with Library when you change rooms.
- */
+/** Paired keys ride with their room above the scroll-edge blur. */
 @Composable
-private fun BoxScope.SettingsKey(nav: Navigator, screenWidth: Float) {
-    val shown by animateFloatAsState(if (nav.depthOf(Tab.Library) == 1) 1f else 0f, KeyArrives, label = "settings")
-    val there by remember { derivedStateOf { shown > 0.004f && nav.rail.showing(Tab.Library) } }
+private fun BoxScope.RoomKey(
+    nav: Navigator,
+    tab: Tab,
+    screenWidth: Float,
+    corner: Alignment,
+    glyph: Glyph,
+    label: String,
+    onClick: () -> Unit,
+) {
+    val shown by animateFloatAsState(if (nav.depthOf(tab) == 1) 1f else 0f, KeyArrives, label = label)
+    val there by remember { derivedStateOf { shown > 0.004f && nav.rail.showing(tab) } }
     GlassCircle(
-        Glyph.Gear,
-        "Settings",
-        { nav.open(Route.Settings) },
+        glyph, label, onClick,
         modifier = Modifier
-            .align(Alignment.TopEnd)
+            .align(corner)
             .windowInsetsPadding(WindowInsets.statusBarsIgnoringVisibility)
-            .padding(end = Space.edge, top = 6.dp)
+            .padding(horizontal = Space.edge).padding(top = 6.dp)
             .placedWhile { there }
             .graphicsLayer {
                 val k = 0.6f + 0.4f * shown
                 scaleX = k
                 scaleY = k
                 alpha = shown.coerceIn(0f, 1f)
-                translationX = nav.rail.offset(Tab.Library) * screenWidth
+                translationX = nav.rail.offset(tab) * screenWidth
             },
         live = true,
     )
@@ -763,7 +848,9 @@ private val Gap = 10.dp
  */
 @Stable
 private class DockState(private val scope: CoroutineScope, private val reduce: Boolean, private val foldAfter: Float, private val unfoldAfter: Float) {
-    val fold = Animatable(0f)
+    // The bar sheds over 800 physical pixels of width on A059. The default
+    // 1% cutoff can leave several pixels to jump on the last frame.
+    val fold = Animatable(0f, visibilityThreshold = 0.0008f)
     var folded by mutableStateOf(false)
         private set
     private var travel = 0f
@@ -886,7 +973,7 @@ private fun BoxScope.Dock(nav: Navigator, playback: PlaybackState, player: DragS
 private fun BoxScope.DockFrost(dock: DockState, hasMedia: Boolean) {
     val bottom = WindowInsets.navigationBarsIgnoringVisibility.asPaddingValues().calculateBottomPadding()
     val open = if (hasMedia) Bar + Gap + Bar else Bar
-    EdgeBlur(Edge.Bottom, bottom + Gap + lerp(open, Folded, dock.fold.value.coerceIn(0f, 1f)) + 52.dp)
+    EdgeBlur(Edge.Bottom) { bottom + Gap + lerp(open, Folded, dock.fold.value.coerceIn(0f, 1f)) + 52.dp }
 }
 
 private fun Tab.glyph(): Glyph = when (this) {
@@ -906,16 +993,18 @@ private fun TabBar(nav: Navigator, dock: DockState, full: Dp) {
     val reduce = LocalReduceMotion.current
     // The bar's own glass, handed to the selection lens to refract.
     val barGlass = rememberLayerBackdrop()
+    val painted = Build.VERSION.SDK_INT < Build.VERSION_CODES.S || LocalGlassBackdrop.current == null
     Box(
         Modifier
             .between({ dock.fold.value }, Frame(0.dp, 0.dp, full, Bar), Frame(0.dp, 0.dp, Folded, Folded))
             .then(if (dock.folded) Modifier.semantics { role = Role.Button; contentDescription = "${nav.tab.label}. Show the rooms" } else Modifier)
             .liquidGlass(Corners.Pill, GlassWeight.Control, liquid, export = barGlass)
-            // Clipped only while folding, so the lifted lens can stand past the bar's edges.
-            .graphicsLayer {
+            // Live glass already cuts the continuous outline after drawing the rooms.
+            // Only the fallback needs another clip while the bar folds.
+            .then(if (painted) Modifier.graphicsLayer {
                 clip = dock.fold.value > 0.001f
                 shape = Corners.Pill
-            }
+            } else Modifier)
             .liquidTouch(liquid, reduce) { if (dock.folded) dock.unfold() },
     ) {
         // Open: the rooms, laid out at full width and fading as the glass folds in around them.
@@ -931,13 +1020,16 @@ private fun TabBar(nav: Navigator, dock: DockState, full: Dp) {
                 .graphicsLayer { alpha = (1f - dock.fold.value * 2.2f).coerceIn(0f, 1f) },
         )
         // Folded: the room you're in, as one mark.
-        Icon(
-            nav.tab.glyph(),
-            Modifier.align(Alignment.Center).graphicsLayer { alpha = ((dock.fold.value - 0.45f) / 0.55f).coerceIn(0f, 1f) },
-            size = 21.dp,
-        )
+        RoomMark(nav, Modifier.align(Alignment.Center).graphicsLayer { alpha = ((dock.fold.value - 0.45f) / 0.55f).coerceIn(0f, 1f) })
     }
 }
+
+/** The room you're in. On its own, so that changing rooms composes the mark and not the glass it's on. */
+@Composable
+private fun RoomMark(nav: Navigator, modifier: Modifier) = Icon(nav.tab.glyph(), modifier, size = 21.dp)
+
+/** How near the drop at [x] is to the [index]th room, 0 to 1: it lights that room's mark and its name. */
+private fun near(x: Float, slot: Float, index: Int): Float = (1f - abs((if (slot > 0f) x / slot else 0f) - index)).coerceIn(0f, 1f)
 
 /**
  * The rooms on the bar, and the lit capsule marking the one you're in: a drop of light you can
@@ -966,8 +1058,9 @@ private fun Rooms(nav: Navigator, barGlass: LayerBackdrop, enabled: Boolean, mod
         var holding by remember { mutableStateOf(false) }
         val snap = Motion.snappy<Float>()
         // Choices made elsewhere (back, "See all"): the capsule glides there.
-        LaunchedEffect(nav.tab, slot) { if (!holding) x.animateTo(nav.tab.ordinal * slot, snap) }
-        val at = if (slot > 0f) x.value / slot else 0f
+        LaunchedEffect(slot) { snapshotFlow { nav.tab }.collectLatest { if (!holding) x.animateTo(it.ordinal * slot, snap) } }
+        // Where the drop is, how far it's lifted and what it lights are all asked for as they're drawn:
+        // it goes along the bar on every frame of a change of room, and composes nothing on the way.
 
         val lensOn = liquidGlassOn && page != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
         // The flat capsule under the rooms; with the lens it gives way while the lens is up.
@@ -983,12 +1076,10 @@ private fun Rooms(nav: Navigator, barGlass: LayerBackdrop, enabled: Boolean, mod
                     scaleY = 1f + 0.12f * l - 0.5f * abs(s)
                     alpha = if (lensOn) 1f - l.coerceIn(0f, 1f) else 1f
                 }
-                .translucent(Corners.Pill, lit = true, strength = 1f + 0.6f * lift.value),
+                .translucent(Corners.Pill, lit = true) { 1f + 0.6f * lift.value },
         )
         Row(Modifier.fillMaxSize().layerBackdrop(row)) {
             tabs.forEach { tab ->
-                val near = (1f - abs(at - tab.ordinal)).coerceIn(0f, 1f)
-                val color = lerp(Ink.Grey, Ink.White, near)
                 Column(
                     Modifier
                         .weight(1f)
@@ -1001,16 +1092,16 @@ private fun Rooms(nav: Navigator, barGlass: LayerBackdrop, enabled: Boolean, mod
                         }
                         .graphicsLayer {
                             // Under the held drop, a room is magnified a little, as through a lens.
-                            val k = 1f + 0.14f * lift.value * near
+                            val k = 1f + 0.14f * lift.value * near(x.value, slot, tab.ordinal)
                             scaleX = k
                             scaleY = k
                         },
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.Center,
                 ) {
-                    Icon(tab.glyph(), size = 19.dp, color = color)
+                    Icon(tab.glyph(), { lerp(Ink.Grey, Ink.White, near(x.value, slot, tab.ordinal)) }, size = 19.dp)
                     Spacer(Modifier.height(3.dp))
-                    Txt(tab.label, Type.Label.copy(fontSize = Type.Label.fontSize * 0.86f), color = color, upper = true)
+                    Txt(tab.label, Type.Label.copy(fontSize = Type.Label.fontSize * 0.86f), { lerp(Ink.Grey, Ink.White, near(x.value, slot, tab.ordinal)) }, upper = true)
                 }
             }
         }
@@ -1050,6 +1141,11 @@ private fun Rooms(nav: Navigator, barGlass: LayerBackdrop, enabled: Boolean, mod
         if (enabled) Box(
             Modifier.matchParentSize().pointerInput(slot) {
                 val held = spring<Float>(dampingRatio = 0.6f, stiffness = 600f)
+                fun letGo() {
+                    holding = false
+                    scope.launch { lift.animateTo(0f, spring(dampingRatio = 0.55f, stiffness = 420f)) }
+                    scope.launch { lean.animateTo(0f, spring(dampingRatio = 0.5f, stiffness = 380f)) }
+                }
                 awaitEachGesture {
                     val down = awaitFirstDown(requireUnconsumed = false)
                     val start = down.position.x
@@ -1058,49 +1154,73 @@ private fun Rooms(nav: Navigator, barGlass: LayerBackdrop, enabled: Boolean, mod
                     var grab = start - x.value
                     var dragging = false
                     var crossed = nav.tab.ordinal
-                    val tracker = VelocityTracker()
-                    tracker.addPosition(down.uptimeMillis, down.position)
-                    if (onDrop) scope.launch { lift.animateTo(1f, held) }
-                    while (true) {
-                        val event = awaitPointerEvent()
-                        val change = event.changes.firstOrNull { it.id == down.id } ?: break
-                        if (!change.pressed) break
-                        tracker.addPosition(change.uptimeMillis, change.position)
-                        if (!dragging && abs(change.position.x - start) > viewConfiguration.touchSlop) {
-                            dragging = true
-                            holding = true
-                            // Dragged from elsewhere on the bar, the drop comes to the finger.
-                            if (!onDrop) { grab = slot / 2f; scope.launch { lift.animateTo(1f, held) } }
-                        }
-                        if (dragging) {
-                            change.consume()
-                            val raw = change.position.x - grab
-                            val end = slot * tabs.lastIndex
-                            // Past either end it resists as iOS does, each pixel moving it less.
-                            val pos = when {
-                                raw < 0f -> Motion.rubberBand(raw, slot * tabs.size)
-                                raw > end -> end + Motion.rubberBand(raw - end, slot * tabs.size)
-                                else -> raw
+                    var cancelled = false
+                    var decided = false
+                    try {
+                        // The room under the finger is made ready while it's still down (see [RoomRail.expected]).
+                        if (tabs[tapped] != nav.tab) nav.rail.expect(tabs[tapped])
+                        val tracker = VelocityTracker()
+                        tracker.addPosition(down.uptimeMillis, down.position)
+                        if (onDrop) scope.launch { lift.animateTo(1f, held) }
+                        while (true) {
+                            val event = awaitPointerEvent()
+                            val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                            if (!change.pressed) {
+                                // Nothing here takes a release for itself: one already taken is Android's, a touch
+                                // it called off (a swipe home that began on the bar), and chooses nothing.
+                                cancelled = change.isConsumed
+                                break
                             }
-                            scope.launch { x.snapTo(pos) }
-                            if (!reduce) {
+                            tracker.addPosition(change.uptimeMillis, change.position)
+                            if (!dragging && abs(change.position.x - start) > viewConfiguration.touchSlop) {
+                                dragging = true
+                                holding = true
+                                // Dragged from elsewhere on the bar, the drop comes to the finger.
+                                if (!onDrop) { grab = slot / 2f; scope.launch { lift.animateTo(1f, held) } }
+                            }
+                            if (dragging) {
+                                change.consume()
+                                val raw = change.position.x - grab
+                                val end = slot * tabs.lastIndex
+                                // Past either end it resists as iOS does, each pixel moving it less.
+                                val pos = when {
+                                    raw < 0f -> Motion.rubberBand(raw, slot * tabs.size)
+                                    raw > end -> end + Motion.rubberBand(raw - end, slot * tabs.size)
+                                    else -> raw
+                                }
+                                scope.launch { x.snapTo(pos) }
                                 val v = tracker.calculateVelocity().x
-                                scope.launch { lean.animateTo((v / 5200f).coerceIn(-0.2f, 0.2f), spring(dampingRatio = 0.8f, stiffness = 900f)) }
+                                if (!reduce) scope.launch { lean.animateTo((v / 5200f).coerceIn(-0.2f, 0.2f), spring(dampingRatio = 0.8f, stiffness = 900f)) }
+                                val nearest = ((pos + slot / 2f) / slot).toInt().coerceIn(0, tabs.lastIndex)
+                                if (nearest != crossed) { crossed = nearest; haptics.tick() }
+                                // Slowing over a room, it's about to be let go there.
+                                if (abs(v) < slot && tabs[nearest] != nav.tab) nav.rail.expect(tabs[nearest])
                             }
-                            val nearest = ((pos + slot / 2f) / slot).toInt().coerceIn(0, tabs.lastIndex)
-                            if (nearest != crossed) { crossed = nearest; haptics.tick() }
                         }
-                    }
-                    holding = false
-                    scope.launch { lift.animateTo(0f, spring(dampingRatio = 0.55f, stiffness = 420f)) }
-                    scope.launch { lean.animateTo(0f, spring(dampingRatio = 0.5f, stiffness = 380f)) }
-                    val v = if (dragging) tracker.calculateVelocity().x else 0f
-                    // It lands on the room nearest where the flick would carry it, keeping the finger's speed.
-                    val target = if (dragging) ((Motion.project(x.value, v) + slot / 2f) / slot).toInt().coerceIn(0, tabs.lastIndex) else tapped
-                    scope.launch { x.animateTo(target * slot, snap, initialVelocity = v) }
-                    if (!dragging || tabs[target] != nav.tab) {
-                        haptics.select()
-                        nav.select(tabs[target])
+                        letGo()
+                        val v = if (dragging) tracker.calculateVelocity().x else 0f
+                        // It lands on the room nearest where the flick would carry it, keeping the finger's speed.
+                        val target = when {
+                            cancelled -> nav.tab.ordinal
+                            dragging -> ((Motion.project(x.value, v) + slot / 2f) / slot).toInt().coerceIn(0, tabs.lastIndex)
+                            else -> tapped
+                        }
+                        scope.launch { x.animateTo(target * slot, snap, initialVelocity = v) }
+                        // The rail holds the room it's going to; one that wasn't chosen after all is let go.
+                        if (tabs[target] == nav.tab) nav.rail.expect(null)
+                        if (!cancelled && (!dragging || tabs[target] != nav.tab)) {
+                            haptics.select()
+                            nav.select(tabs[target])
+                        }
+                        decided = true
+                    } finally {
+                        // The bar taken away from under the finger (it folds as another scrolls the page): nothing
+                        // was chosen, so no room is held ready, and the lens goes back to the room that's open.
+                        if (!decided) {
+                            nav.rail.expect(null)
+                            letGo()
+                            scope.launch { x.animateTo(nav.tab.ordinal * slot, snap) }
+                        }
                     }
                 }
             },

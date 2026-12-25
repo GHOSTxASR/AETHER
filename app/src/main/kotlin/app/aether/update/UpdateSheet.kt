@@ -19,7 +19,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
@@ -140,16 +139,16 @@ private class Action(val glyph: Glyph, val label: String, val onClick: () -> Uni
  */
 @Composable
 private fun Heading(strap: String, title: String, lines: List<String>, changes: Boolean = false) {
-    Row(Modifier.padding(horizontal = 4.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+    Row(Modifier.padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
         LightCross(size = 22.dp, intensity = 0.8f)
         Spacer(Modifier.width(12.dp))
         Txt(strap, Type.Label, color = Ink.Grey, upper = true)
     }
-    Txt(title, Type.Display, modifier = Modifier.padding(start = 4.dp, top = 14.dp, end = 4.dp))
+    Txt(title, Type.Display, modifier = Modifier.padding(top = 14.dp))
     Spacer(Modifier.height(10.dp))
     lines.forEachIndexed { i, line ->
         val prose = !changes || (i == 0 && line.startsWith("AETHER", ignoreCase = true))
-        Row(Modifier.padding(horizontal = 4.dp, vertical = 3.dp)) {
+        Row(Modifier.padding(vertical = 3.dp)) {
             if (!prose) Txt("—", Type.Body, color = Ink.Dim, modifier = Modifier.width(22.dp))
             Txt(line, Type.Body, color = Ink.Grey)
         }
@@ -158,7 +157,7 @@ private fun Heading(strap: String, title: String, lines: List<String>, changes: 
 
 @Composable
 private fun Note(text: String) {
-    Txt(text, Type.Meta, color = Ink.Dim, modifier = Modifier.padding(start = 4.dp, end = 4.dp, top = 18.dp))
+    Txt(text, Type.Meta, color = Ink.Dim, modifier = Modifier.padding(top = 18.dp))
 }
 
 /** What can be done: as a song's menu sets its entries. */
@@ -167,7 +166,7 @@ private fun Actions(actions: List<Action>) {
     Spacer(Modifier.height(18.dp))
     Box(Modifier.fillMaxWidth().height(0.5.dp).background(Ink.Hairline))
     actions.forEach { a ->
-        Row(Modifier.fillMaxWidth().quietClick(a.onClick).padding(horizontal = 4.dp, vertical = 17.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.fillMaxWidth().quietClick(a.onClick).padding(vertical = 17.dp), verticalAlignment = Alignment.CenterVertically) {
             Icon(a.glyph, size = 17.dp, color = Ink.Grey)
             Spacer(Modifier.width(20.dp))
             Txt(a.label, Type.TitleSmall, maxLines = 1)
@@ -180,7 +179,7 @@ private fun Actions(actions: List<Action>) {
 @Composable
 private fun Filling(progress: Float) {
     val shown by animateFloatAsState(progress, Motion.fluid(0.5f, 1f, 0.001f), label = "filling")
-    Canvas(Modifier.fillMaxWidth().padding(horizontal = 4.dp).padding(top = 22.dp).height(8.dp)) {
+    Canvas(Modifier.fillMaxWidth().padding(top = 22.dp).height(8.dp)) {
         val y = size.height / 2f
         drawLine(Ink.White.copy(alpha = 0.14f), Offset(0f, y), Offset(size.width, y), strokeWidth = 1.dp.toPx(), cap = StrokeCap.Round)
         val x = size.width * shown.coerceIn(0f, 1f)

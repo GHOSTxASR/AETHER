@@ -1,595 +1,612 @@
-@file:OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+@file:OptIn(ExperimentalLayoutApi::class)
 
 package app.aether.ui.search
 
-import androidx.compose.foundation.layout.statusBarsIgnoringVisibility
-import androidx.compose.foundation.layout.windowInsetsPadding
-import androidx.compose.foundation.layout.WindowInsets
+import androidx.activity.compose.PredictiveBackHandler
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.VisibilityThreshold
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.gestures.scrollBy
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.scrollable
+import androidx.compose.foundation.interaction.DragInteraction
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.isImeVisible
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsIgnoringVisibility
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.overscroll
+import androidx.compose.foundation.rememberOverscrollEffect
+import androidx.compose.foundation.text.BasicText
+import androidx.compose.foundation.withoutVisualEffect
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.withFrameNanos
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.onPlaced
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
-import androidx.compose.ui.text.font.FontStyle
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import app.aether.core.designsystem.art.ArtTreatment
-import app.aether.core.designsystem.art.TreatedArtwork
-import app.aether.core.designsystem.art.edgeRefraction
-import app.aether.core.designsystem.component.GlassPanel
-import app.aether.core.designsystem.component.GlassPill
-import app.aether.core.designsystem.component.Strapline
-import app.aether.core.designsystem.theme.Space
-import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.ui.input.pointer.pointerInput
+import app.aether.core.designsystem.component.Glyph
+import app.aether.core.designsystem.component.Icon
 import app.aether.core.designsystem.component.IconAction
 import app.aether.core.designsystem.component.Loading
+import app.aether.core.designsystem.component.LocalHaptics
 import app.aether.core.designsystem.component.Notice
 import app.aether.core.designsystem.component.SearchField
+import app.aether.core.designsystem.component.SearchFieldHeight
+import app.aether.core.designsystem.component.SearchFieldMark
+import app.aether.core.designsystem.component.SearchFieldWords
 import app.aether.core.designsystem.component.SectionHeading
 import app.aether.core.designsystem.component.Txt
 import app.aether.core.designsystem.component.quietClick
+import app.aether.core.designsystem.glass.GlassWeight
 import app.aether.core.designsystem.glass.LocalReduceMotion
+import app.aether.core.designsystem.glass.backdrop.backdrops.layerBackdrop
+import app.aether.core.designsystem.glass.backdrop.backdrops.rememberLayerBackdrop
+import app.aether.core.designsystem.glass.liquidGlass
+import app.aether.core.designsystem.glass.liquidTouch
+import app.aether.core.designsystem.glass.rememberLiquidState
+import app.aether.core.designsystem.motion.Becoming
+import app.aether.core.designsystem.theme.Corners
+import app.aether.core.designsystem.theme.FluidSpring
+import app.aether.core.designsystem.theme.Glide
 import app.aether.core.designsystem.theme.Ink
+import app.aether.core.designsystem.theme.Motion
+import app.aether.core.designsystem.theme.Space
 import app.aether.core.designsystem.theme.Type
 import app.aether.core.model.Album
-import app.aether.core.model.Artist
-import app.aether.core.model.Artwork
 import app.aether.core.model.Explore
 import app.aether.core.model.FeedSection
-import app.aether.core.model.Link
-import app.aether.core.model.MediaEntity
 import app.aether.core.model.MediaKind
-import app.aether.core.model.Playlist
-import app.aether.core.model.Podcast
-import app.aether.core.model.SearchResults
 import app.aether.core.model.SectionStyle
 import app.aether.core.model.Suggestions
 import app.aether.core.model.Track
 import app.aether.core.model.valueOrNull
 import app.aether.ui.LocalActions
-import app.aether.ui.common.CardRow
-import app.aether.ui.common.EntityCard
+import app.aether.ui.LocalPage
+import app.aether.ui.LocalRoomsHidden
+import app.aether.ui.Route
+import app.aether.ui.common.Colophon
+import app.aether.ui.common.DockClearance
 import app.aether.ui.common.Load
 import app.aether.ui.common.LocalContainer
-import app.aether.ui.common.SectionBlock
-import app.aether.ui.common.TrackList
 import app.aether.ui.common.rememberLoad
-import kotlinx.coroutines.async
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
-import android.os.Build
-import androidx.activity.compose.BackHandler
-import androidx.compose.foundation.gestures.awaitEachGesture
-import androidx.compose.foundation.gestures.awaitFirstDown
-import androidx.compose.runtime.derivedStateOf
-import androidx.compose.runtime.rememberUpdatedState
-import androidx.compose.runtime.mutableFloatStateOf
-import androidx.compose.runtime.snapshotFlow
-import app.aether.core.designsystem.component.Glyph
-import app.aether.ui.Route
-import app.aether.ui.common.sections
-import androidx.compose.ui.input.pointer.PointerEventPass
-import androidx.compose.ui.input.pointer.positionChange
-import androidx.compose.ui.layout.LayoutCoordinates
-import androidx.compose.ui.layout.onPlaced
-import androidx.compose.ui.graphics.BlurEffect
-import androidx.compose.ui.graphics.TileMode
-import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.platform.LocalDensity
-import kotlinx.coroutines.flow.first
-import app.aether.ui.common.Colophon
 import app.aether.ui.common.rememberPageListState
-import app.aether.ui.common.DockClearance
-import androidx.compose.runtime.produceState
-import androidx.compose.animation.core.VisibilityThreshold
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.ui.graphics.TransformOrigin
-import androidx.compose.ui.layout.layout
-import androidx.compose.ui.unit.IntOffset
-import androidx.compose.ui.unit.lerp
-import app.aether.core.designsystem.glass.backdrop.backdrops.layerBackdrop
-import app.aether.core.designsystem.glass.backdrop.backdrops.rememberLayerBackdrop
-import app.aether.core.designsystem.theme.Motion
+import app.aether.ui.common.sections
+import app.aether.ui.common.stableKey
+import app.aether.ui.detail.MoodShelf
+import app.aether.ui.placedWhile
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.launch
+import kotlin.math.max
+import kotlin.math.roundToInt
+import app.aether.ui.detail.rememberMoods
+import app.aether.core.model.Link
+import app.aether.ui.common.ShelfSpace
+import kotlinx.coroutines.flow.drop
 
-/** How Discover's results come and go: fading, and gliding to their places, on springs. */
-private val ItemFade = Motion.fluid<Float>(0.4f, 1f)
-private val ItemPlace = Motion.fluid(0.5f, 0.9f, IntOffset.VisibilityThreshold)
+/** How far under the status bar the field stands while a search is on: beneath the way back, and clear of the frost. */
+private val PinnedUnder = 62.dp
 
-/** Discover: everything the catalogue holds, behind one field of glass. */
+/** The field going up, and coming home. */
+private val Rise = FluidSpring(0.46f, 0.92f)
+
+/** How far Android's back gesture draws the page back in under the thumb, before it's let go. */
+private const val DrawnBack = 0.4f
+
+/** Letters typed within this of one another are asked about together. */
+private const val TypedTogetherMs = 90L
+
+/** Questions out at a time while words are typed. */
+private const val AskedAtOnce = 2
+
+/** An answer that takes longer than this has the field's dots shown for it; a quicker one needs none. */
+private const val WaitShownMs = 350L
+
+/** Lines of words under the field, the typed ones among them, and how many songs and artists follow them. */
+private const val MostLines = 6
+private const val MostMatches = 5
+
+/**
+ * Discover: everything the catalogue holds, behind one field of glass.
+ *
+ * The page and its searches are two layers with the field between them. Touched, the field rides up to
+ * stand under the corner's key, carrying the page with it, which fades as what was looked for before
+ * comes in beneath the field; let go, or gone back from, it rides home and the page comes with it, there
+ * all along. What each step shows, and what undoes it, is [Searching]'s.
+ */
 @Composable
 fun SearchScreen() {
     val container = LocalContainer.current
     val actions = LocalActions.current
+    val page = LocalPage.current
+    val reduce = LocalReduceMotion.current
     val source = container.sources.primary
+    val catalog = container.catalog
     val scope = rememberCoroutineScope()
     val focus = LocalFocusManager.current
-    var query by rememberSaveable { mutableStateOf("") }
-    var submitted by rememberSaveable { mutableStateOf<String?>(null) }
-    var filter by rememberSaveable { mutableStateOf<String?>(null) }
-    var suggestions by remember { mutableStateOf<Suggestions?>(null) }
-    var suggesting by remember { mutableStateOf(false) }
-    val recent by container.library.searches().collectAsStateWithLifecycle(emptyList())
-    val (explore, retryExplore) = rememberLoad("explore") { source.explore() }
+    val keyboard = LocalSoftwareKeyboardController.current
+    val density = LocalDensity.current
+    val search = rememberSaveable(saver = Searching.Saver) { Searching() }
+    val face by remember { derivedStateOf { search.face } }
+    val recent by remember(container) { container.library.searches() }.collectAsStateWithLifecycle(emptyList())
     val fieldFocus = remember { FocusRequester() }
+    val roomsHidden = LocalRoomsHidden.current
 
-    LaunchedEffect(query) {
-        if (query.isBlank() || query == submitted) { suggestions = null; return@LaunchedEffect }
-        delay(220)
-        suggesting = true
-        suggestions = source.suggestions(query).valueOrNull()
-        suggesting = false
-    }
-
-    fun submit(q: String) {
-        if (q.isBlank()) return
-        query = q
-        submitted = q
-        filter = null
+    fun look(words: String) {
+        if (!search.look(words)) return
         focus.clearFocus()
-        scope.launch { container.library.searched(q) }
+        search.looked?.let { scope.launch { container.library.searched(it) } }
     }
 
-    val idle = query.isEmpty() && submitted == null
-    var focused by remember { mutableStateOf(false) }
-    // The field is open while it's held or holds words not yet searched for. A touch anywhere else
-    // closes it: what was typed goes, and any search it had replaced comes back. So does Back.
-    val open = focused || (query.isNotEmpty() && query != submitted)
-    val openNow by rememberUpdatedState(open)
-    val emptyNow by rememberUpdatedState(query.isEmpty())
-    fun closeField() {
-        focus.clearFocus()
-        query = submitted ?: ""
+    fun back() {
+        if (search.back()) focus.clearFocus()
     }
-    val roomsHidden = app.aether.ui.LocalRoomsHidden.current
-    // Leaving the room (or Now Playing rising over it) lets the field go: the keyboard goes with it.
+
+    fun openField() {
+        fieldFocus.requestFocus()
+        keyboard?.show()
+    }
+
+    // --- The field's way up and home ---------------------------------------------------------------
+
+    val up = face != Face.Front
+    val rise = remember { Glide(if (up) 1f else 0f) }
+    LaunchedEffect(up, reduce) {
+        if (reduce) rise.snap(if (up) 1f else 0f) else rise.to(if (up) 1f else 0f, Rise)
+    }
+    // Leaving the room (or Now Playing rising over it) lets the keyboard go. What was typed stays.
     val elsewhere by remember { derivedStateOf { roomsHidden() } }
     LaunchedEffect(elsewhere) { if (elsewhere) focus.clearFocus() }
-    BackHandler(enabled = !elsewhere && (open || submitted != null)) {
-        if (open) closeField() else { query = ""; submitted = null; filter = null }
-    }
-    val page = remember { arrayOfNulls<LayoutCoordinates>(1) }
-    val field = remember { arrayOfNulls<LayoutCoordinates>(1) }
-    // The field rises to the top the moment it's touched, on a spring, and "Discover" recedes as it
-    // comes; it settles back only when the field is empty and let go. (It used to jump the instant a
-    // first letter was typed.)
-    val rise by animateFloatAsState(if (idle && !focused) 0f else 1f, Motion.fluid(0.52f, 0.88f), label = "rise")
-    val coversBackdrop = rememberLayerBackdrop()
-    val covers = (explore as? Load.Ready<Explore>)?.value?.sections?.flatMap { s -> s.items.filter { it is Album || (it is Track && it.kind == MediaKind.SONG) } }?.map { it.artwork }.orEmpty()
+    // So does Android's own Back, whose first press is the keyboard's; the cursor goes with it. A keyboard put
+    // away because the list under the field was dragged leaves the field as it was.
+    val keyboardUp = WindowInsets.isImeVisible
+    var dragged by remember { mutableStateOf(false) }
+    LaunchedEffect(keyboardUp) { if (keyboardUp) dragged = false else if (!dragged) focus.clearFocus() }
 
-    val list = rememberPageListState()
-    val density = LocalDensity.current
-    // How far the page has left its top, 0 to 1 over the carousel's own depth.
-    val away = {
-        if (list.firstVisibleItemIndex > 0) 1f
-        else (list.firstVisibleItemScrollOffset / with(density) { 300.dp.toPx() }).coerceIn(0f, 1f)
+    // One step back, under the thumb where it leads to the page itself.
+    PredictiveBackHandler(enabled = up && !elsewhere) { progress ->
+        val home = search.backToFront && !reduce
+        try {
+            progress.collect { if (home) rise.follow(1f - it.progress * DrawnBack) }
+            back()
+        } catch (e: CancellationException) {
+            if (home) scope.launch { rise.to(1f, Rise) }
+            throw e
+        }
+    }
+    // The same step on the key in the corner, as on every page.
+    DisposableEffect(up) {
+        actions.stepBack = if (up) ({ back() }) else null
+        onDispose { actions.stepBack = null }
+    }
+    // Each step is a page of its own, and starts as one does: with the dock there.
+    LaunchedEffect(search) { snapshotFlow { search.face }.drop(1).collect { actions.showDock() } }
+    // Discover chosen again, at its top: the field, ready to type in.
+    DisposableEffect(page) {
+        page?.again = { openField() }
+        onDispose { page?.again = null }
     }
 
-    Box(
-        Modifier
-            .fillMaxSize()
-            .onPlaced { page[0] = it }
-            .pointerInput(Unit) {
-                // Watched on the way down to the page's contents, which still get their touches.
-                awaitEachGesture {
-                    val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
-                    if (!openNow) return@awaitEachGesture
-                    val inField = runCatching {
-                        val p = page[0]
-                        val f = field[0]
-                        p != null && f != null && p.localBoundingBoxOf(f, clipBounds = false).contains(down.position)
-                    }.getOrDefault(false)
-                    if (inField) return@awaitEachGesture
-                    var travelled = 0f
-                    while (true) {
-                        val event = awaitPointerEvent(PointerEventPass.Initial)
-                        val change = event.changes.firstOrNull { it.id == down.id } ?: break
-                        if (!change.pressed) {
-                            // With nothing typed there's nothing here to choose yet: the touch only
-                            // closes the field, and doesn't also open what happened to be under it. With
-                            // words typed, a suggestion touched is still chosen.
-                            if (emptyNow) change.consume()
-                            closeField()
-                            break
-                        }
-                        travelled += change.positionChange().getDistance()
-                        // A drag belongs to the page.
-                        if (travelled > viewConfiguration.touchSlop) break
+    // --- What the words could be ---------------------------------------------------------------------
+
+    var guesses by remember { mutableStateOf<Suggestions?>(null) }
+    var waiting by remember { mutableIntStateOf(0) }
+    LaunchedEffect(source) {
+        val here = this
+        val room = Semaphore(AskedAtOnce)
+        var asked = 0
+        var shown = 0
+        snapshotFlow { if (search.face == Face.Typing) search.words else "" }.collectLatest { words ->
+            if (words.isEmpty()) {
+                guesses = null
+                shown = ++asked
+                return@collectLatest
+            }
+            val key = "suggest:$words"
+            val known = catalog.peek<Suggestions>(key)
+            if (known != null) {
+                guesses = known
+                shown = ++asked
+                return@collectLatest
+            }
+            delay(TypedTogetherMs)
+            // Typed faster than the catalogue answers, letters wait for one of the questions out to come back,
+            // and only the newest of them is then asked about: every letter was a request of its own, and an
+            // address that asks for too much at once is turned away (docs/ytmusic-verification.md).
+            room.acquire()
+            val mine = ++asked
+            // Not called off by the next letter, or nothing would come until the typing stopped.
+            here.launch {
+                waiting++
+                try {
+                    val answer = source.suggestions(words).valueOrNull() ?: return@launch
+                    catalog.put(key, answer)
+                    // One answer can overtake another: only what's newer than what's shown takes its place.
+                    if (mine > shown) {
+                        shown = mine
+                        guesses = answer
                     }
+                } finally {
+                    waiting--
+                    room.release()
                 }
-            },
-    ) {
-        val coversShown = idle && covers.isNotEmpty()
-        AnimatedVisibility(coversShown, enter = fadeIn(Motion.fluid(0.6f, 1f)), exit = fadeOut(Motion.fluid(0.35f, 1f))) {
+            }
+        }
+    }
+    var finding by remember { mutableStateOf(false) }
+    var slow by remember { mutableStateOf(false) }
+    val busy = finding || waiting > 0
+    LaunchedEffect(busy) {
+        if (busy) delay(WaitShownMs)
+        slow = busy
+    }
+
+    // --- Where the field is --------------------------------------------------------------------------
+
+    val statusTop = WindowInsets.statusBarsIgnoringVisibility.asPaddingValues().calculateTopPadding()
+    val pinned = with(density) { (statusTop + PinnedUnder).toPx() }
+    val front = rememberPageListState()
+    var under by remember { mutableStateOf<LazyListState?>(null) }
+    SideEffect { page?.list = if (up) under ?: front else front }
+    // The field's own place on the page, from the top of the page's first piece.
+    val slot = remember { mutableFloatStateOf(with(density) { 330.dp.toPx() }) }
+    val home = { if (front.firstVisibleItemIndex > 0) -pinned else slot.floatValue - front.firstVisibleItemScrollOffset }
+    val fieldTop = { home().let { it + (pinned - it) * rise.value } }
+    val away = {
+        val scrolled = if (front.firstVisibleItemIndex > 0) 1f else front.firstVisibleItemScrollOffset / with(density) { 300.dp.toPx() }
+        max(scrolled, rise.value).coerceIn(0f, 1f)
+    }
+
+    val (explore, retryExplore) = rememberLoad("explore") { source.explore() }
+    val moodsAbove = rememberMoods().isNotEmpty()
+    val covers = remember(explore) {
+        (explore as? Load.Ready<Explore>)?.value?.sections?.flatMap { s -> s.items.filter { it is Album || (it is Track && it.kind == MediaKind.SONG) } }?.map { it.artwork }.orEmpty()
+    }
+    val coversBackdrop = rememberLayerBackdrop()
+    // Pulled past its top the whole page stretches, the field with it.
+    val pull = rememberOverscrollEffect()
+    val frontThere by remember { derivedStateOf { rise.value < 0.999f } }
+    val layerThere by remember { derivedStateOf { search.face != Face.Front || rise.value > 0.001f } }
+
+    Box(Modifier.fillMaxSize().overscroll(pull)) {
+        AnimatedVisibility(covers.isNotEmpty(), enter = fadeIn(Motion.fluid(0.6f, 1f)), exit = fadeOut(Motion.fluid(0.35f, 1f)), modifier = Modifier.placedWhile { frontThere }) {
             DriftingCovers(covers, away, Modifier.layerBackdrop(coversBackdrop))
         }
-        LazyColumn(Modifier.fillMaxSize(), state = list, contentPadding = PaddingValues(bottom = if (idle) 0.dp else DockClearance)) {
+        LazyColumn(
+            Modifier
+                .fillMaxSize()
+                .placedWhile { frontThere }
+                .graphicsLayer {
+                    // The page goes up with the field, and is gone before the field has stopped.
+                    translationY = fieldTop() - home()
+                    alpha = 1f - Becoming.ramp(rise.value, 0f, 0.55f)
+                },
+            state = front,
+            overscrollEffect = pull?.withoutVisualEffect(),
+        ) {
             item(key = "head") {
+                val head = remember { arrayOfNulls<LayoutCoordinates>(1) }
                 Column(
-                    Modifier
-                        .fillMaxWidth()
-                        .windowInsetsPadding(WindowInsets.statusBarsIgnoringVisibility)
-                        .layout { measurable, constraints ->
-                            // The head's own height eases with the rise, so what's beneath moves with it.
-                            val top = lerp(150.dp, 72.dp, rise).roundToPx()
-                            val placeable = measurable.measure(constraints)
-                            layout(placeable.width, placeable.height + top) { placeable.place(0, top) }
-                        },
+                    Modifier.fillMaxWidth().onPlaced { head[0] = it }.padding(top = statusTop + 174.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
-                    Txt(
-                        "Discover",
-                        Type.Monument,
-                        align = TextAlign.Center,
-                        modifier = Modifier.graphicsLayer {
-                            val k = 1f - 0.16f * rise
-                            scaleX = k
-                            scaleY = k
-                            alpha = 1f - 0.45f * rise
-                            transformOrigin = TransformOrigin(0.5f, 1f)
-                        },
-                    )
-                    Spacer(Modifier.height(30.dp))
-                    SearchField(
-                        query = query,
-                        onQuery = { query = it; if (it.isEmpty()) submitted = null },
-                        onSubmit = ::submit,
-                        loading = suggesting,
-                        focusRequester = fieldFocus,
-                        onFocus = { focused = it },
-                        // Over the drifting covers, the field refracts them, as the tab bar refracts the page.
-                        backdrop = if (coversShown) coversBackdrop else null,
-                        modifier = Modifier.padding(horizontal = Space.edge).onPlaced { field[0] = it },
-                    )
+                    Txt("Discover", Type.Monument, align = TextAlign.Center)
+                    Spacer(Modifier.height(18.dp))
+                    // The field's place: it stands here itself while nothing's being looked for.
+                    Spacer(Modifier.fillMaxWidth().height(SearchFieldHeight).onPlaced { at ->
+                        head[0]?.takeIf { it.isAttached }?.let { slot.floatValue = it.localPositionOf(at).y }
+                    })
                 }
             }
-            val q = submitted
-            when {
-                q != null -> {
-                    item(key = "results:$q:$filter") { Box(Modifier.animateItem(ItemFade, ItemPlace, ItemFade)) { Results(q, filter, onFilter = { filter = it }) } }
-                    item(key = "sources:$q") { Box(Modifier.animateItem(ItemFade, ItemPlace, ItemFade)) { FromSources(q) } }
+            if (recent.isNotEmpty()) item(key = "recent") {
+                RecentSearches(recent, onLook = ::look, onForget = { scope.launch { container.library.forgetSearch(it) } }, onAll = ::openField)
+            }
+            item(key = "browse-moods") { MoodShelf("Browse by mood") }
+            when (explore) {
+                Load.Loading -> item(key = "loading") { Loading() }
+                is Load.Failed -> item(key = "failed") { Notice(explore.title, explore.body, action = "Try again", onAction = retryExplore) }
+                is Load.Ready -> {
+                    if (explore.value.links.isNotEmpty()) sections(listOf(FeedSection("Ways in", explore.value.links, strapline = "Explore", style = SectionStyle.GRID)), topSpace = 32.dp)
+                    // The catalogue's own wall of moods is the shelf above again: it's here only if that couldn't be had.
+                    sections(if (moodsAbove) explore.value.sections.filterNot { s -> s.items.isNotEmpty() && s.items.all { it is Link } } else explore.value.sections, tileLimit = 12, onAllTiles = { actions.go(Route.Moods) })
+                    item(key = "colophon") { Colophon() }
                 }
-                query.isNotEmpty() -> item(key = "suggest") { Box(Modifier.animateItem(ItemFade, ItemPlace, ItemFade)) { SuggestionList(suggestions, onQuery = ::submit) } }
-                else -> {
-                    if (recent.isNotEmpty()) item(key = "recent") { RecentSearches(recent, onQuery = ::submit, onForget = { scope.launch { container.library.forgetSearch(it) } }) }
-                    when (explore) {
-                        Load.Loading -> item(key = "loading") { Loading() }
-                        is Load.Failed -> item(key = "failed") { Notice(explore.title, explore.body, action = "Try again", onAction = retryExplore) }
-                        is Load.Ready -> {
-                            if (explore.value.links.isNotEmpty()) sections(listOf(FeedSection("Ways in", explore.value.links, strapline = "Explore", style = SectionStyle.GRID)), topSpace = 56.dp)
-                            // A wall of fifty tiles is a list, not a page: the moods here, everything behind See all.
-                            sections(explore.value.sections, tileLimit = 12, onAllTiles = { actions.go(Route.Moods) })
-                            item(key = "colophon") { Colophon() }
-                        }
+            }
+        }
+        if (layerThere) {
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .graphicsLayer {
+                        translationY = fieldTop() - pinned
+                        alpha = Becoming.ramp(rise.value, 0.3f, 0.9f)
                     }
-                }
+                    // A touch on nothing: with nothing typed the field closes, and otherwise only the keyboard goes.
+                    .pointerInput(Unit) { detectTapGestures { if (search.face == Face.Recent) back() else focus.clearFocus() } },
+            ) {
+                Under(
+                    search = search,
+                    face = face,
+                    recent = recent,
+                    guesses = guesses,
+                    top = statusTop + PinnedUnder + SearchFieldHeight,
+                    onLook = ::look,
+                    onFill = { search.type(it); openField() },
+                    onForget = { scope.launch { container.library.forgetSearch(it) } },
+                    onList = { under = it },
+                    onDrag = { dragged = true; keyboard?.hide() },
+                    onFinding = { finding = it },
+                )
             }
         }
-    }
-}
-
-/**
- * The background while the field is empty (the glass carousel recording): new covers drift past on
- * the inside of a curve, bending light as they reach the edges. Untouchable, dimmed under the
- * heading, so it never competes with the words. It belongs to the top of the page: as the page
- * scrolls ([away] 0 to 1) it rises a little slower than the page, goes out of focus and sinks into
- * the black under the status bar's frost, and once gone it stops drifting.
- */
-@Composable
-private fun DriftingCovers(covers: List<Artwork>, away: () -> Float, modifier: Modifier = Modifier) {
-    val state = rememberLazyListState()
-    val reduce = LocalReduceMotion.current
-    val density = LocalDensity.current
-    val roomsHidden = app.aether.ui.LocalRoomsHidden.current
-    // As the mood ribbon does: between the list's own occasional steps it slides as one picture, by
-    // fractions of a pixel, which the list alone can't (it can only stand on whole ones).
-    val slide = remember { mutableFloatStateOf(0f) }
-    val slack = with(density) { 96.dp.toPx() }
-    if (!reduce) LaunchedEffect(covers.size) {
-        // The covers drift for as long as they can be seen; scrolled away, or with the room out of
-        // sight, they ask for no frames at all.
-        while (true) {
-            snapshotFlow { away() < 1f && !roomsHidden() }.first { it }
-            var pace = 0f
-            var then = withFrameNanos { it }
-            while (away() < 1f && !roomsHidden()) {
-                val now = withFrameNanos { it }
-                val dt = ((now - then) / 1e9f).coerceIn(0f, 0.05f)
-                then = now
-                pace += (1f - pace) * (1f - kotlin.math.exp(-dt / 0.6f))
-                slide.floatValue += 0.55f * 60f * dt * pace
-                if (slide.floatValue >= slack) {
-                    val whole = slide.floatValue.toInt()
-                    state.dispatchRawDelta(whole.toFloat())
-                    slide.floatValue -= whole
-                }
-            }
-        }
-    }
-    Box(
-        modifier
-            .fillMaxWidth()
-            .height(430.dp)
-            .graphicsLayer {
-                val a = away()
-                alpha = 1f - a
-                translationY = -a * with(density) { 120.dp.toPx() }
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && a > 0.01f) {
-                    val r = a * with(density) { 26.dp.toPx() }
-                    renderEffect = BlurEffect(r, r, TileMode.Decal)
-                }
-            },
-    ) {
-        LazyRow(
-            state = state,
-            userScrollEnabled = false,
-            modifier = Modifier.fillMaxWidth().padding(top = 70.dp).height(300.dp)
-                .edgeRefraction(edgeFraction = 0.3f, pull = 0.7f, liftFraction = 0.32f, chromaDp = 6f, smearDp = 10f)
-                .layout { measurable, constraints ->
-                    val wide = constraints.maxWidth + slack.toInt() + 1
-                    val placeable = measurable.measure(constraints.copy(minWidth = wide, maxWidth = wide))
-                    layout(constraints.maxWidth, placeable.height) {
-                        placeable.placeWithLayer(0, 0) { translationX = -slide.floatValue }
-                    }
-                },
-            contentPadding = PaddingValues(vertical = 40.dp),
-            horizontalArrangement = Arrangement.spacedBy(14.dp),
-        ) {
-            items(Int.MAX_VALUE / 2) { i ->
-                val art = covers[i % covers.size]
-                TreatedArtwork(art, ArtTreatment.Cover, Modifier.width(150.dp).aspectRatio(1f).clip(RoundedCornerShape(3.dp)), sizeHintPx = 300)
-            }
-        }
-        // The covers are dimmed here too, by the same black, and not by a layer of their own at 55%: a
-        // whole carousel's worth less to draw on every step of its drift, for the same picture.
-        Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0f to Color.Black, 0.3f to Color.Black.copy(alpha = 0.34f), 0.72f to Color.Black.copy(alpha = 0.42f), 1f to Color.Black)))
-    }
-}
-
-/** Recent searches as glass capsules: touch one to search again; hold one to forget it. */
-@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
-@Composable
-private fun RecentSearches(recent: List<String>, onQuery: (String) -> Unit, onForget: (String) -> Unit) {
-    Column(Modifier.fillMaxWidth().padding(top = 36.dp, start = Space.edge, end = Space.edge), horizontalAlignment = Alignment.CenterHorizontally) {
-        Strapline("Recent")
-        Spacer(Modifier.height(14.dp))
-        androidx.compose.foundation.layout.FlowRow(
-            horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            recent.forEach { q -> GlassPill(q, trailingIcon = Glyph.Close, onClick = { onQuery(q) }, modifier = Modifier.pointerInput(q) { detectTapGestures(onLongPress = { onForget(q) }) }) }
-        }
-    }
-}
-
-@Composable
-private fun SuggestionList(suggestions: Suggestions?, onQuery: (String) -> Unit) {
-    val actions = LocalActions.current
-    if (suggestions == null || (suggestions.queries.isEmpty() && suggestions.items.isEmpty())) return
-    GlassPanel(Modifier.padding(top = 20.dp, start = Space.edge, end = Space.edge)) {
-        suggestions.queries.forEach { s ->
-            Row(Modifier.fillMaxWidth().quietClick { onQuery(s) }.padding(vertical = 11.dp), verticalAlignment = Alignment.CenterVertically) {
-                Txt(s, Type.TitleSmall, maxLines = 1, modifier = Modifier.weight(1f))
-                app.aether.core.designsystem.component.Icon(Glyph.Forward, Modifier.graphicsLayer { rotationZ = -45f }, size = 11.dp, color = Ink.Dim)
-            }
-        }
-        suggestions.items.takeIf { it.isNotEmpty() }?.let { items ->
-            Spacer(Modifier.height(16.dp))
-            // Songs first here too, as in the results; otherwise in the catalogue's order.
-            items.sortedBy { if (it is Track && it.kind == MediaKind.SONG) 0 else 1 }.forEach { item ->
-                when (item) {
-                    is Track -> app.aether.core.designsystem.component.TrackRow(item, onClick = { actions.play(listOf(item)) }, onLongClick = { actions.openMenu(item) })
-                    else -> EntityLine(item, onClick = { actions.open(item) })
-                }
-            }
-        }
-    }
-}
-
-/** An album, artist or playlist as one line: a small picture, its name, and what it is. */
-@Composable
-private fun EntityLine(entity: MediaEntity, onClick: () -> Unit) {
-    val (kind, round) = when (entity) {
-        is Artist -> "Artist" to true
-        is Album -> (entity.type ?: "Album") to false
-        is Playlist -> "Playlist" to false
-        is Podcast -> "Podcast" to false
-        is Link -> "Browse" to false
-        is Track -> "Song" to false
-    }
-    Row(Modifier.fillMaxWidth().quietClick(onClick).padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-        TreatedArtwork(
-            entity.artwork,
-            if (entity is Artist) ArtTreatment.Print else ArtTreatment.Cover,
-            Modifier.width(46.dp).aspectRatio(1f).clip(if (round) RoundedCornerShape(50) else RoundedCornerShape(3.dp)),
-            sizeHintPx = 160,
+        SearchField(
+            text = search.text,
+            onText = search::type,
+            onSearch = { look(search.text) },
+            loading = slow,
+            focusRequester = fieldFocus,
+            onFocus = { if (it) search.open() else search.letGo() },
+            // Over the drifting covers, the field refracts them, as the tab bar refracts the page.
+            backdrop = if (covers.isNotEmpty() && !up) coversBackdrop else null,
+            modifier = Modifier
+                .offset { IntOffset(0, fieldTop().roundToInt()) }
+                // A drag that begins on the field scrolls the page it belongs to.
+                .scrollable(front, Orientation.Vertical, enabled = !up, reverseDirection = true)
+                .padding(horizontal = Space.edge),
         )
-        Spacer(Modifier.width(14.dp))
-        Column(Modifier.weight(1f)) {
-            Txt(entity.title, Type.TitleSmall, maxLines = 1)
-            Txt(listOfNotNull(kind, entity.subtitle?.takeIf { !it.startsWith(kind) }).joinToString("  ·  "), Type.Meta, color = Ink.Grey, maxLines = 1)
-        }
     }
 }
 
 /**
- * What a search found: the catalogue's results, and its songs alone, asked for at the same moment
- * because the mixed results hold only a few songs, and songs come first.
- */
-private data class Found(val results: SearchResults, val songs: List<Track>, val moreSongs: app.aether.core.model.PageToken?)
-
-/** Songs shown before "More songs": enough to choose from, few enough that what follows is near (PODIUM, D-80). */
-private const val SongsAtFirst = 5
-
-/**
- * Results under the catalogue's own filters: songs first, always (as in PODIUM and BitChord), then
- * artists, albums, videos, playlists and podcasts. The catalogue's top result leads its own kind
- * rather than standing above the songs.
+ * What's under the field while a search is on: earlier searches, what the typed words could be, or what
+ * was found. The results stay made beneath the words typed over them, so going back to them is only
+ * showing them; and as the field rides home, what was last here goes with it.
  */
 @Composable
-private fun Results(query: String, filter: String?, onFilter: (String?) -> Unit) {
-    val container = LocalContainer.current
-    val source = container.sources.primary
-    var filters by remember(query) { mutableStateOf(emptyList<app.aether.core.model.SearchFilter>()) }
-    val chosen = filters.firstOrNull { it.label == filter }
-    val (load, retry) = rememberLoad("search:$query:${chosen?.key}") {
-        if (chosen != null) {
-            when (val r = source.search(query, chosen)) {
-                is app.aether.core.model.Outcome.Ok -> app.aether.core.model.Outcome.Ok(Found(r.value, emptyList(), null))
-                is app.aether.core.model.Outcome.Err -> r
+private fun Under(
+    search: Searching,
+    face: Face,
+    recent: List<String>,
+    guesses: Suggestions?,
+    top: Dp,
+    onLook: (String) -> Unit,
+    onFill: (String) -> Unit,
+    onForget: (String) -> Unit,
+    onList: (LazyListState) -> Unit,
+    onDrag: () -> Unit,
+    onFinding: (Boolean) -> Unit,
+) {
+    val density = LocalDensity.current
+    val ime = WindowInsets.ime
+    val last = remember { object { var face = Face.Recent; var looked: String? = null; var filter: String? = null } }
+    if (face != Face.Front) {
+        last.face = face
+        last.looked = search.looked
+        last.filter = search.filter
+    }
+    val room = remember(top, ime, density) { UnderField(top + 14.dp, ime, density) }
+    val looked = last.looked
+    val results = last.face == Face.Results
+    if (looked != null) key(looked) {
+        Box(Modifier.fillMaxSize().placedWhile { results }) {
+            Results(looked, last.filter, search::choose, room, onShow = results, onList = onList, onDrag = onDrag, onFinding = onFinding)
+        }
+    }
+    if (!results) {
+        val list = rememberLazyListState()
+        LaunchedEffect(list) { onList(list) }
+        LaunchedEffect(list) { list.interactionSource.interactions.collect { if (it is DragInteraction.Start) onDrag() } }
+        val typed = if (last.face == Face.Typing) search.words else ""
+        // New words, new list: its top, not wherever the last one had been scrolled to.
+        LaunchedEffect(typed) { if (list.canScrollBackward) list.scrollToItem(0) }
+        Words(typed, recent, guesses, list, room, onLook, onFill, onForget)
+    }
+    // What's scrolled up goes to black before it reaches the field.
+    Box(
+        Modifier.fillMaxWidth().height(top + 26.dp).background(
+            Brush.verticalGradient(0f to Color.Black, (top + 4.dp) / (top + 26.dp) to Color.Black, 1f to Color.Transparent),
+        ),
+    )
+}
+
+/** Room for the field above a list, and for whichever is taller below it, the dock or the keyboard. */
+private class UnderField(private val top: Dp, private val ime: WindowInsets, private val density: Density) : PaddingValues {
+    override fun calculateTopPadding() = top
+    override fun calculateBottomPadding() = maxOf(DockClearance, with(density) { ime.getBottom(this).toDp() } + 24.dp)
+    override fun calculateLeftPadding(layoutDirection: LayoutDirection) = 0.dp
+    override fun calculateRightPadding(layoutDirection: LayoutDirection) = 0.dp
+}
+
+/**
+ * Lines of words under the field, their marks and their words in line with its own: earlier searches with
+ * nothing typed; then what's typed and what it could become. The key at a line's end puts its words in the
+ * field to be added to (or forgets an earlier search); the songs and artists the words already name follow.
+ */
+@Composable
+private fun Words(
+    typed: String,
+    recent: List<String>,
+    guesses: Suggestions?,
+    list: LazyListState,
+    room: PaddingValues,
+    onLook: (String) -> Unit,
+    onFill: (String) -> Unit,
+    onForget: (String) -> Unit,
+) {
+    val actions = LocalActions.current
+    val offered = if (typed.isEmpty()) emptyList() else remember(typed, recent, guesses) { lines(typed, recent, guesses?.queries.orEmpty(), MostLines) }
+    // Songs first here too, as in the results; otherwise in the catalogue's order.
+    val matches = if (typed.isEmpty()) emptyList() else remember(guesses) {
+        guesses?.items.orEmpty().sortedBy { if (it is Track && it.kind == MediaKind.SONG) 0 else 1 }.take(MostMatches)
+    }
+    LazyColumn(Modifier.fillMaxSize(), state = list, contentPadding = room) {
+        if (typed.isEmpty()) {
+            items(recent, key = { "before:$it" }) { q ->
+                WordsLine(
+                    q, "", Glyph.History, onLook = { onLook(q) }, key = Glyph.Close, keyLabel = "Remove $q from recent searches", onKey = { onForget(q) },
+                    modifier = Modifier.animateItem(LineFade, LinePlace, LineFade),
+                )
             }
         } else {
-            kotlinx.coroutines.coroutineScope {
-                val typed = async { source.searchSongs(query) }
-                val mixed = source.search(query, null)
-                val songs = (typed.await() as? app.aether.core.model.Outcome.Ok)?.value
-                when (mixed) {
-                    is app.aether.core.model.Outcome.Ok -> app.aether.core.model.Outcome.Ok(Found(mixed.value, songs?.items.orEmpty(), songs?.next))
-                    // The songs alone still answer a search whose mixed half didn't.
-                    is app.aether.core.model.Outcome.Err ->
-                        if (songs != null && songs.items.isNotEmpty()) app.aether.core.model.Outcome.Ok(Found(SearchResults(emptyList(), emptyList(), null), songs.items, songs.next))
-                        else mixed
-                }
+            items(offered, key = { "words:${it.words.lowercase()}" }) { line ->
+                WordsLine(
+                    line.words, typed, if (line.before) Glyph.History else Glyph.Search, onLook = { onLook(line.words) },
+                    key = Glyph.Fill.takeIf { line.words != typed }, keyLabel = "Put ${line.words} in the field", onKey = { onFill(line.words) },
+                )
             }
-        }
-    }
-    LaunchedEffect(load) { if (load is Load.Ready<Found> && filters.isEmpty()) filters = load.value.results.filters }
-
-    Column(Modifier.fillMaxWidth().padding(top = 18.dp)) {
-        if (filters.isNotEmpty()) {
-            val chipState = rememberLazyListState()
-            LazyRow(
-                state = chipState,
-                modifier = Modifier.fillMaxWidth().edgeRefraction(chipState, edgeFraction = 0.14f, liftFraction = 0.08f),
-                contentPadding = PaddingValues(horizontal = Space.edge, vertical = 10.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                items(filters.distinctBy { it.label }, key = { it.label }) { f ->
-                    val on = f.label == filter
-                    GlassPill(f.label, onClick = { onFilter(if (on) null else f.label) }, lit = on, small = true)
-                }
-            }
-        }
-        when (load) {
-            Load.Loading -> Loading()
-            is Load.Failed -> Notice(load.title, load.body, action = "Try again", onAction = retry)
-            is Load.Ready -> {
-                val found = load.value
-                val items = found.results.items
-                // The mixed results' songs are the catalogue's best guesses and lead; the songs asked
-                // for alone fill in after them, and fill in what the mixed results left out.
-                val listed = remember(found) { listedSongs(items, found.songs) }
-                var opened by remember(found) { mutableStateOf(chosen != null) }
-                var further by remember(found) { mutableStateOf(emptyList<Track>()) }
-                var next by remember(found) { mutableStateOf(found.moreSongs) }
-                var asking by remember(found) { mutableStateOf(false) }
-                val scope = rememberCoroutineScope()
-                if (items.isEmpty() && listed.isEmpty()) {
-                    Notice("Nothing by that name", "Try fewer words, or another spelling.")
-                } else {
-                    val songs = (listed + further).distinctBy { it.id }
-                    val videos = items.filterIsInstance<Track>().filter { it.kind == MediaKind.MUSIC_VIDEO || it.kind == MediaKind.VIDEO }
-                    val episodes = items.filterIsInstance<Track>().filter { it.kind == MediaKind.EPISODE }
-                    val artists = items.filterIsInstance<Artist>()
-                    val albums = items.filterIsInstance<Album>()
-                    val playlists = items.filterIsInstance<Playlist>()
-                    val podcasts = items.filterIsInstance<Podcast>()
-                    // A song chosen from the results brings its own radio: what follows is what's like
-                    // it, never the other songs that happen to share its name.
-                    if (songs.isNotEmpty()) {
-                        Group("Songs")
-                        TrackList(if (opened) songs else songs.take(SongsAtFirst), alone = true)
-                        // First the songs already found, then the catalogue's further pages of them.
-                        val more = !opened && songs.size > SongsAtFirst || opened && next != null
-                        if (more) {
-                            Spacer(Modifier.height(14.dp))
-                            Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-                                GlassPill(if (asking) "Finding more" else "More songs", small = true, onClick = {
-                                    if (!opened) {
-                                        opened = true
-                                    } else if (!asking) {
-                                        val token = next ?: return@GlassPill
-                                        asking = true
-                                        scope.launch {
-                                            (source.searchSongs(query, token) as? app.aether.core.model.Outcome.Ok)?.value?.let { page ->
-                                                further = further + page.items.filter { it.kind == MediaKind.SONG }
-                                                next = page.next
-                                            }
-                                            asking = false
-                                        }
-                                    }
-                                })
-                            }
-                        }
-                    }
-                    if (artists.isNotEmpty()) { Group("Artists"); CardRow(artists) }
-                    if (albums.isNotEmpty()) { Group("Albums"); CardRow(albums) }
-                    if (videos.isNotEmpty()) { Group("Videos"); CardRow(videos, wide = true) }
-                    if (playlists.isNotEmpty()) { Group("Playlists"); CardRow(playlists) }
-                    if (podcasts.isNotEmpty() || episodes.isNotEmpty()) { Group("Podcasts"); CardRow(podcasts + episodes) }
-                }
+            if (matches.isNotEmpty()) item(key = "gap") { Spacer(Modifier.height(10.dp)) }
+            items(matches, key = { "match:${it.stableKey()}" }) { m ->
+                EntityLine(m, onClick = { if (m is Track) actions.touch(m) { actions.open(m) } else actions.open(m) }, onMenu = (m as? Track)?.let { t -> { actions.openMenu(t) } })
             }
         }
     }
 }
 
+private val LineFade = Motion.fluid<Float>(0.3f, 1f)
+private val LinePlace = Motion.fluid(0.4f, 0.9f, IntOffset.VisibilityThreshold)
+
+/** One line of words: touch it to look for them, or its [key] for what that does with them. */
 @Composable
-private fun Group(title: String) {
-    Spacer(Modifier.height(36.dp))
-    SectionHeading(title)
-    Spacer(Modifier.height(12.dp))
+private fun WordsLine(
+    words: String,
+    typed: String,
+    mark: Glyph,
+    onLook: () -> Unit,
+    key: Glyph?,
+    keyLabel: String,
+    onKey: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    // What's been typed already is quiet, so the eye goes to what each line would add.
+    val said = remember(words, typed) {
+        buildAnnotatedString {
+            append(words)
+            if (typed.isNotEmpty() && words.length > typed.length && words.startsWith(typed, ignoreCase = true)) addStyle(SpanStyle(color = Ink.Grey), 0, typed.length)
+        }
+    }
+    Row(modifier.fillMaxWidth().height(LineHeight), verticalAlignment = Alignment.CenterVertically) {
+        Row(
+            Modifier.weight(1f).fillMaxHeight().semantics { role = Role.Button }.quietClick(onLook).padding(start = Space.edge + SearchFieldMark),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Box(Modifier.width(SearchFieldWords - SearchFieldMark)) { Icon(mark, size = 18.dp, color = Ink.Dim) }
+            BasicText(said, style = Type.Typed.copy(color = Ink.White), maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+        if (key != null) IconAction(key, keyLabel, onKey, Modifier.padding(end = Space.edge + 10.dp), size = 16.dp, tint = Ink.Dim)
+        else Spacer(Modifier.width(Space.edge + 10.dp))
+    }
 }
 
-/** Songs from the sources the listener added, under the catalogue's own results. */
+/** How tall a line of words is: a thumb's worth, and seven of them above the keyboard. */
+private val LineHeight = 48.dp
+
+/** Recent searches with separate targets to rerun or remove each query. */
 @Composable
-private fun FromSources(query: String) {
-    val container = LocalContainer.current
-    val added by container.sources.added.collectAsStateWithLifecycle()
-    val others = added.filter { it.id != container.sources.primary.id && it.id != "local" && app.aether.core.model.Capability.SEARCH in it.capabilities }
-    if (others.isEmpty()) return
-    val found by produceState(emptyList<Track>(), query, others) {
-        value = others.flatMap { s -> (s.search(query) as? app.aether.core.model.Outcome.Ok)?.value?.items?.filterIsInstance<Track>().orEmpty() }
+private fun RecentSearches(recent: List<String>, onLook: (String) -> Unit, onForget: (String) -> Unit, onAll: () -> Unit) {
+    Column(Modifier.fillMaxWidth().padding(top = 32.dp)) {
+        SectionHeading("Recent searches", onMore = if (recent.size > RecentOnPage) onAll else null)
+        Spacer(Modifier.height(ShelfSpace.Heading))
+        FlowRow(
+            Modifier.padding(horizontal = Space.edge),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            recent.take(RecentOnPage).forEach { q -> key(q) { RecentQuery(q, { onLook(q) }, { onForget(q) }) } }
+        }
     }
-    if (found.isEmpty()) return
-    Column(Modifier.fillMaxWidth().padding(top = 44.dp)) {
-        SectionHeading("From your sources")
-        Spacer(Modifier.height(16.dp))
-        TrackList(found)
+}
+
+/** How many earlier searches stand on the page itself; the rest are under the field. */
+private const val RecentOnPage = 4
+
+/** One surface, two distinct targets. Reserve the close key even when the query is long. */
+@Composable
+private fun RecentQuery(query: String, search: () -> Unit, forget: () -> Unit) {
+    val liquid = rememberLiquidState()
+    val haptics = LocalHaptics.current
+    val remove = "Remove $query from recent searches"
+    Row(
+        Modifier.liquidGlass(Corners.Pill, GlassWeight.Key, liquid)
+            .liquidTouch(liquid, LocalReduceMotion.current),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(
+            Modifier.weight(1f, fill = false).height(48.dp)
+                .combinedClickable(
+                    interactionSource = remember { MutableInteractionSource() }, indication = null,
+                    role = Role.Button, onLongClickLabel = remove, onLongClick = forget,
+                    onClick = { haptics.select(); search() },
+                ).padding(start = 18.dp),
+            contentAlignment = Alignment.Center,
+        ) { Txt(query, Type.Label, upper = true, maxLines = 1) }
+        Box(
+            Modifier.size(48.dp).semantics {
+                contentDescription = remove
+                role = Role.Button
+            }.quietClick(forget),
+            contentAlignment = Alignment.Center,
+        ) { Icon(Glyph.Close, size = 14.dp, color = Ink.Grey) }
     }
 }

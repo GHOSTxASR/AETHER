@@ -107,6 +107,12 @@ class FinderTest {
         assertEquals(listOf(800L, 1_600L, 3_200L), waits)
     }
 
+    @Test fun `turned away every time it asks, it stops the import rather than calling every song missing`() {
+        val catalogue = Catalogue().apply { answer = { Outcome.Err(SourceError.RateLimited(null)) } }
+        val stop = assertFailsWith<NoConnection> { runBlocking { finder(catalogue).find(ImportItem("Song", listOf("Artist"))) } }
+        assertTrue(stop.unanswered)
+    }
+
     @Test fun `a question the service refuses as such is just that question unanswered`() = runBlocking {
         val catalogue = Catalogue().apply { answer = { q -> if (q == "Song Artist") Outcome.Err(SourceError.Server(400)) else found(song("ok", "Song", "Artist")) } }
         assertEquals("ok", finder(catalogue).find(ImportItem("Song", listOf("Artist")))?.id?.key)

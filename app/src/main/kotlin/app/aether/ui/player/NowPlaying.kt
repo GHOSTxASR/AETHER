@@ -3,19 +3,14 @@
 package app.aether.ui.player
 
 import app.aether.player.cast.CastController
-import androidx.compose.foundation.gestures.detectDragGestures
-import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.runtime.DisposableEffect
 import kotlin.math.roundToInt
 import androidx.compose.foundation.layout.systemBarsIgnoringVisibility
 import app.aether.core.designsystem.component.Pull
-import android.os.Build
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
-import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -31,12 +26,9 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.remember
@@ -45,7 +37,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
-import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.Brush
 import app.aether.core.designsystem.art.SoftArt
@@ -63,6 +54,7 @@ import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.ui.layout.onPlaced
+import androidx.compose.ui.layout.layout
 import app.aether.core.designsystem.art.ArtTreatment
 import app.aether.core.designsystem.art.TreatedArtwork
 import app.aether.core.designsystem.component.DragSheet
@@ -71,18 +63,14 @@ import app.aether.core.designsystem.component.GlassPill
 import app.aether.core.designsystem.component.Strapline
 import app.aether.core.designsystem.component.Glyph
 import app.aether.core.designsystem.component.GridDots
-import app.aether.core.designsystem.component.IconAction
 import app.aether.core.designsystem.component.LocalHaptics
-import app.aether.core.designsystem.component.TrackRow
 import app.aether.core.designsystem.component.Txt
 import app.aether.core.designsystem.component.clock
 import app.aether.core.designsystem.component.dragsOpen
 import app.aether.core.designsystem.component.quietClick
 import app.aether.core.designsystem.component.rememberDragState
 import app.aether.core.designsystem.glass.GlassHost
-import app.aether.core.designsystem.glass.GlassWeight
 import app.aether.core.designsystem.glass.LocalReduceMotion
-import app.aether.core.designsystem.glass.liquidGlass
 import app.aether.core.designsystem.theme.Corners
 import app.aether.core.designsystem.theme.Ink
 import app.aether.core.designsystem.theme.Motion
@@ -105,10 +93,9 @@ import app.aether.ui.common.LocalContainer
 import app.aether.ui.common.rememberLoad
 import kotlinx.coroutines.launch
 import kotlin.math.abs
-import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.mandatorySystemGestures
 import androidx.compose.foundation.layout.asPaddingValues
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
@@ -125,9 +112,6 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
 import app.aether.core.designsystem.component.ClockDial
 import app.aether.core.designsystem.component.Icon
-import app.aether.core.designsystem.glass.liquidTouch
-import app.aether.core.designsystem.glass.rememberLiquidState
-import app.aether.core.designsystem.glass.translucent
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.ui.geometry.Offset
@@ -146,29 +130,12 @@ import kotlin.math.acos
 import kotlin.math.cos
 import kotlin.math.sin
 import kotlin.math.sqrt
-import androidx.activity.compose.BackHandler
-import androidx.compose.foundation.gestures.Orientation
-import androidx.compose.foundation.gestures.draggable
-import androidx.compose.foundation.gestures.rememberDraggableState
 import androidx.compose.runtime.SideEffect
 import androidx.compose.ui.platform.LocalDensity
 import app.aether.ui.lyrics.LyricsStage
-import androidx.compose.foundation.gestures.awaitLongPressOrCancellation
-import androidx.compose.ui.layout.LayoutCoordinates
-import androidx.compose.ui.layout.onGloballyPositioned
-import androidx.compose.ui.draw.drawWithCache
-import androidx.compose.ui.graphics.drawOutline
-import androidx.compose.foundation.gestures.awaitEachGesture
-import androidx.compose.foundation.gestures.awaitFirstDown
-import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.runtime.rememberUpdatedState
-import androidx.compose.runtime.snapshotFlow
-import androidx.compose.runtime.withFrameNanos
-import androidx.compose.ui.zIndex
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.animation.core.VisibilityThreshold
-import app.aether.core.designsystem.component.litDrop
 import app.aether.core.designsystem.component.DragState
 import app.aether.core.designsystem.component.Grabber
 import app.aether.core.designsystem.component.rememberSheetScroll
@@ -179,6 +146,13 @@ import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import app.aether.core.designsystem.component.BackCloses
+import app.aether.ui.common.Carried
+import app.aether.ui.common.rememberReorder
+import app.aether.ui.common.SheetHead
+import app.aether.ui.common.CarriedSong
+import app.aether.core.designsystem.component.CaptionName
+import app.aether.core.designsystem.component.MarkedLine
 
 /**
  * Now Playing, drawn around the cover (the sketch): the way out in the top corner and where you
@@ -233,7 +207,7 @@ fun NowPlaying(player: DragState, onClose: () -> Unit, menu: (@Composable () -> 
     }
     val artAllowed by container.settings.artistArt.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
-    val liked by container.library.isLiked(track.id).collectAsStateWithLifecycle(false)
+    val liked by remember(track.id) { container.library.isLiked(track.id) }.collectAsStateWithLifecycle(false)
     // A video plays without lyrics: its sound runs to its own clock (an intro, a scene, a longer cut),
     // so words timed to the song drift from it, and a video's title finds other songs' words. Nothing
     // is asked for one; the key says so, and the words close if one comes on.
@@ -253,7 +227,8 @@ fun NowPlaying(player: DragState, onClose: () -> Unit, menu: (@Composable () -> 
     val automixWindow = container.playback.automixWindow.collectAsStateWithLifecycle()
 
     BoxWithConstraints(Modifier.fillMaxSize()) {
-        val top = insets.calculateTopPadding()
+        // Android can intercept drags below the visible status bar.
+        val top = maxOf(insets.calculateTopPadding(), WindowInsets.mandatorySystemGestures.asPaddingValues().calculateTopPadding())
         val bottom = insets.calculateBottomPadding()
         val stage = remember(maxWidth, maxHeight, top, bottom) { Stage(maxWidth, maxHeight, top, bottom) }
         val screen = with(LocalDensity.current) { maxHeight.toPx() }
@@ -262,7 +237,7 @@ fun NowPlaying(player: DragState, onClose: () -> Unit, menu: (@Composable () -> 
         // once it's been turned by hand, the page is read back first.
         val lyricsFollowing = remember { mutableStateOf(true) }
         val lyricsScroll = rememberSheetScroll(lyricsPane, pullsFirst = { lyricsFollowing.value })
-        BackHandler(enabled = lyricsPane.visible) { lyricsPane.hide() }
+        if (lyricsPane.visible) BackCloses(lyricsPane)
         // Under a sheet or the lyrics, the print stops its grain (it's hidden, and every grain frame
         // would have every piece of glass over it drawn again); under the lyrics, which cover the
         // screen, Now Playing isn't drawn at all.
@@ -270,7 +245,8 @@ fun NowPlaying(player: DragState, onClose: () -> Unit, menu: (@Composable () -> 
         val lyricsUp by remember { derivedStateOf { lyricsPane.value >= 0.999f } }
         // While it's being pulled too: the print's grain would have all its glass drawn again under the finger.
         val moving by remember { derivedStateOf { player.value < 0.999f } }
-        val still = queueSheet.visible || castSheet.visible || lyricsPane.visible || menu != null || scrubbing || moving
+        val overlayVisible = queueSheet.visible || castSheet.visible || lyricsPane.visible || menu != null
+        val still = overlayVisible || scrubbing || moving
         val hidden = { lyricsPane.value >= 0.999f && !lyricsPane.holding }
         // Growing out of the mini player ([window]): the window opens and shows what's in it, everything
         // standing where it stands at rest ([Growth]). Read while drawing, so nothing is composed again.
@@ -285,6 +261,8 @@ fun NowPlaying(player: DragState, onClose: () -> Unit, menu: (@Composable () -> 
             // Its own black is drawn below (it fades in as the window grows): the plane itself is clear.
             ground = Color.Transparent,
             hideContent = hidden,
+            // The five permanent keys use painted glass. Only overlays sample this plane.
+            capture = overlayVisible,
             content = {
                 Box(Modifier.fillMaxSize().graphicsLayer { alpha = grown(Growth::ground) }.background(Color.Black))
                 // The cover's light, far behind everything: BitChord's mesh of its colours (Apple Music's
@@ -344,7 +322,8 @@ fun NowPlaying(player: DragState, onClose: () -> Unit, menu: (@Composable () -> 
                     key(slot) {
                         MusicVideo(
                             slot,
-                            playing = state.isPlaying && !lyricsUp && !queueSheet.visible && shown,
+                            playing = state.isPlaying,
+                            covered = overlayVisible,
                             allowed = shown,
                             onGone = { videos.remove(slot) },
                             onFailed = { actions.keep.note("This video won't play here, so its cover stays") },
@@ -352,16 +331,27 @@ fun NowPlaying(player: DragState, onClose: () -> Unit, menu: (@Composable () -> 
                         )
                     }
                 }
+                // Whatever the picture behind them, the clock, the keys and the heading can be read.
+                Box(
+                    Modifier
+                        .fillMaxWidth()
+                        .height(stage.heading.y + stage.heading.h + HeadShadeFall)
+                        .graphicsLayer {
+                            alpha = grown(Growth::ground)
+                            translationY = window?.edge() ?: 0f
+                        }
+                        .background(HeadShade),
+                )
                 Column(
-                    Modifier.at(stage.heading).bloom(window, player),
+                    Modifier.at(stage.heading).ridesEdge(window),
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.Top,
                 ) {
                     Txt("Now playing", Type.Label, upper = true, modifier = Modifier.padding(top = 18.dp))
                     // On a TV, where it's playing says more than its place in the queue.
                     val on = cast.connectedName
-                    if (on != null) Txt("On $on", Type.Meta, color = Ink.Grey, maxLines = 1)
-                    else if (state.queue.size > 1) Txt("${state.index + 1} of ${state.queue.size}", Type.Meta, color = Ink.Grey)
+                    if (on != null) Txt("On $on", Type.Meta, color = OverPicture, maxLines = 1)
+                    else if (state.queue.size > 1) Txt("${state.index + 1} of ${state.queue.size}", Type.Meta, color = OverPicture)
                 }
                 Print(
                     track = track,
@@ -416,8 +406,8 @@ fun NowPlaying(player: DragState, onClose: () -> Unit, menu: (@Composable () -> 
             },
             overlay = {
               Box(Modifier.fillMaxSize().graphicsLayer { alpha = if (hidden()) 0f else 1f }) {
-               // Its top, where it stands: it comes in once the island has room for it.
-               Box(Modifier.fillMaxSize().bloom(window, player)) {
+               // Its head, riding the island's top edge.
+               Box(Modifier.fillMaxSize().ridesEdge(window)) {
                 // The grabber: Now Playing is pulled down to go, or touched here.
                 Grabber(player, Modifier.at(stage.grabber), touchHeight = stage.grabber.h)
                 // It takes the place of the room's back key, whose arrow turned to point down as this
@@ -497,7 +487,7 @@ fun NowPlaying(player: DragState, onClose: () -> Unit, menu: (@Composable () -> 
                    FlyingPrint(window, printDrawing, place, corner, Modifier.fillMaxSize())
                    PillCover(track, window, print = place, corner = corner, modifier = Modifier.fillMaxSize())
                }
-                DragSheet(queueSheet) { QueueSheet(state) }
+                DragSheet(queueSheet) { QueueSheet(state, queueSheet) }
                 DragSheet(castSheet, height = 460.dp) { CastPicker(castSheet) }
                 menu?.invoke()
               }
@@ -597,14 +587,14 @@ private fun Song(track: Track, state: PlaybackState, moving: Boolean, onArtist: 
     val from = served[track.id]?.takeIf { it.isNotBlank() }
     Column(modifier, horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
         Drift(Modifier.then(if (track.album?.id != null) Modifier.quietClick(onAlbum) else Modifier), moving) {
-            app.aether.core.designsystem.component.MarkedLine(name, track.explicit, SongTitle)
+            CaptionName(name, SongTitle)
         }
         if (aside != null) {
             Spacer(Modifier.height(2.dp))
             Drift(moving = moving) { Txt(aside, Type.Meta, color = Ink.Grey, maxLines = 1) }
         }
         Spacer(Modifier.height(5.dp))
-        Drift(Modifier.quietClick(onArtist), moving) { Txt(track.artistLine, Type.Body, color = Ink.Grey, maxLines = 1) }
+        Drift(Modifier.quietClick(onArtist), moving) { MarkedLine(track.artistLine, track.explicit, Type.Body, color = Ink.Grey) }
         Spacer(Modifier.height(7.dp))
         when (state.status) {
             // The loader's dots only while they can be seen: closed, it would draw for no one.
@@ -619,6 +609,13 @@ private fun Song(track: Track, state: PlaybackState, moving: Boolean, onArtist: 
         }
     }
 }
+
+/** The shade at the top of Now Playing, under the heading and the keys, and how far below them it's gone. */
+private val HeadShade = Brush.verticalGradient(0f to Color.Black.copy(alpha = 0.5f), 0.45f to Color.Black.copy(alpha = 0.36f), 1f to Color.Transparent)
+private val HeadShadeFall = 72.dp
+
+/** A quieter line that may stand over any picture: grey is lost on a bright one. */
+private val OverPicture = Color.White.copy(alpha = 0.82f)
 
 /** The song's name on Now Playing: the caption capitals, a size up. */
 private val SongTitle = Type.TitleSmall.copy(fontSize = 16.sp, lineHeight = 21.sp, letterSpacing = 0.06.em)
@@ -704,7 +701,7 @@ private fun RingControls(
     pullUp: Modifier,
 ) {
     val actions = LocalActions.current
-    val playing = state.isPlaying || state.status == PlaybackStatus.BUFFERING || state.status == PlaybackStatus.LOADING
+    val playing = state.pausable
     val keys = listOf(
         RingKey(Glyph.Shuffle, if (state.shuffle) "Shuffle on" else "Shuffle off", on = state.shuffle) { actions.playback.setShuffle(!state.shuffle) },
         RingKey(if (liked) Glyph.HeartFilled else Glyph.Heart, if (liked) "Liked" else "Like", on = liked, onClick = onLike),
@@ -835,6 +832,16 @@ private fun Modifier.bloom(window: PlayerWindow?, player: DragState): Modifier =
         val k = Growth.bloomScale(p)
         scaleX = k
         scaleY = k
+        compositingStrategy = CompositingStrategy.ModulateAlpha
+    }
+
+/** Now Playing's head, moving with the island's top edge ([Growth.head]). At rest, as it is. */
+private fun Modifier.ridesEdge(window: PlayerWindow?): Modifier =
+    if (window == null) this else graphicsLayer {
+        val p = window.player.value
+        if (p >= PlayerWindow.Whole) return@graphicsLayer
+        alpha = Growth.head(p)
+        translationY = window.edge()
         compositingStrategy = CompositingStrategy.ModulateAlpha
     }
 
@@ -1086,7 +1093,7 @@ fun rememberLyrics(track: Track, fetch: Boolean = true): Load<Lyrics?> {
 }
 
 /** A song in Up next as the list holds it: the song, its place in the queue, and a key that stays with it. */
-private class QueueEntry(val track: Track, val index: Int, val key: String)
+private class QueueEntry(val track: Track, override val index: Int, override val key: String) : Carried
 
 /**
  * Up next. Moving a song is BitChord's (its queue, `PlayerQueue.kt`): the song in hand is drawn over the
@@ -1096,12 +1103,13 @@ private class QueueEntry(val track: Track, val index: Int, val key: String)
  * slide aside to show where it will be. Held near the list's top or foot, the list scrolls on under it.
  */
 @Composable
-private fun QueueSheet(state: PlaybackState) {
+private fun QueueSheet(state: PlaybackState, sheet: DragState) {
     val actions = LocalActions.current
     val haptics = LocalHaptics.current
     val container = LocalContainer.current
     val list = rememberLazyListState()
-    val first = state.index.coerceAtLeast(0)
+    val first = (state.index + 1).coerceAtLeast(0)
+    var editing by remember { mutableStateOf(false) }
     // A stable name for each queued song (its id, and which repeat of it this is), so a song keeps its
     // row while it's carried and while the queue moves round it.
     val entries = remember(state.queue, first) {
@@ -1113,39 +1121,55 @@ private fun QueueSheet(state: PlaybackState) {
     }
     // The song Automix is bringing in is already playing: it stays next, and nothing goes in front of it.
     val mixingIn by container.playback.automixIncoming.collectAsStateWithLifecycle()
-    val heldNext = mixingIn != null && entries.getOrNull(1)?.track?.id?.value == mixingIn
-    val movable = remember(entries, heldNext) { entries.drop(if (heldNext) 2 else 1) }
-    val drag = rememberQueueDrag(list, movable) { from, to ->
+    val heldNext = mixingIn != null && entries.firstOrNull()?.track?.id?.value == mixingIn
+    val movable = remember(entries, heldNext) { entries.drop(if (heldNext) 1 else 0) }
+    val drag = rememberReorder(list, movable) { from, to ->
         haptics.tick()
         actions.playback.move(from, to)
     }
 
     Column(Modifier.fillMaxSize()) {
-        Row(Modifier.fillMaxWidth().padding(horizontal = Space.edge, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f)) {
-                Txt("Up next", Type.Display)
-                Spacer(Modifier.height(6.dp))
-                Strapline(songCount(state.upcoming.size))
+        SheetHead("Up next") {
+            if (entries.isNotEmpty()) {
+                GlassPill("Clear", icon = Glyph.Trash, onClick = { actions.playback.clearUpcoming() }, small = true)
             }
-            if (state.upcoming.isNotEmpty()) GlassPill("Clear", icon = Glyph.Trash, onClick = { actions.playback.clearUpcoming() }, small = true)
+            if (movable.isNotEmpty() || editing) {
+                GlassPill(if (editing) "Done" else "Edit", onClick = { editing = !editing }, small = true)
+            }
         }
+        state.current?.let { track ->
+            CarriedSong(track, onPlay = { actions.playback.skipTo(state.index) }, current = true, modifier = Modifier.padding(horizontal = Space.edge))
+        }
+        Strapline(songCount(entries.size), Modifier.padding(horizontal = Space.edge).padding(top = Space.m, bottom = Space.xs))
         Box(Modifier.fillMaxSize()) {
-            LazyColumn(Modifier.fillMaxSize().padding(horizontal = Space.edge), state = list) {
+            // Compose rows a quarter viewport at a time ahead of the rising sheet.
+            // Keep the full list when dragging or closing so scroll position stays put.
+            val quarters by remember(sheet) { derivedStateOf {
+                if (sheet.holding || sheet.target < 1f) 4
+                else (1 + (sheet.value * 4f).toInt()).coerceIn(1, 4)
+            } }
+            LazyColumn(
+                Modifier.fillMaxSize().padding(horizontal = Space.edge).layout { child, constraints ->
+                    val height = constraints.maxHeight * quarters / 4
+                    val rows = child.measure(constraints.copy(minHeight = height, maxHeight = height))
+                    layout(rows.width, constraints.maxHeight) { rows.place(0, 0) }
+                },
+                state = list,
+            ) {
                 itemsIndexed(entries, key = { _, e -> e.key }) { i, e ->
                     val isHeld = drag.held?.key == e.key
                     // Scrolled far enough to be let go of, the row takes its gesture with it: the move ends here.
                     if (isHeld) DisposableEffect(Unit) { onDispose { drag.end(e.key, settle = false) } }
-                    val locked = i == 1 && heldNext
-                    QueueRow(
-                        track = e.track,
-                        current = i == 0,
-                        mixingIn = locked,
-                        movable = i > 0 && !locked,
+                    val locked = i == 0 && heldNext
+                    CarriedSong(
+                        e.track,
                         onPlay = { actions.playback.skipTo(e.index) },
+                        mixingIn = locked,
+                        editing = editing,
                         onRemove = { actions.playback.remove(e.index) },
-                        onDragStart = { if (drag.start(e.key)) haptics.strong() },
-                        onDrag = drag::drag,
-                        onDragEnd = { drag.end(e.key) },
+                        onStart = { if (drag.start(e.key)) haptics.strong() },
+                        onMove = drag::drag,
+                        onEnd = { drag.end(e.key) },
                         modifier = if (isHeld) {
                             Modifier.alpha(0f)
                         } else {
@@ -1157,328 +1181,13 @@ private fun QueueSheet(state: PlaybackState) {
             // The song in hand, over the list where the finger holds it.
             drag.held?.let { held ->
                 Box(Modifier.matchParentSize().padding(horizontal = Space.edge)) {
-                    QueueRow(
-                        track = held.track,
-                        current = false,
-                        mixingIn = false,
-                        movable = true,
-                        lifted = { drag.lift.value },
-                        interactive = false,
+                    CarriedSong(
+                        held.track,
                         onPlay = {},
-                        onRemove = {},
+                        editing = editing,
+                        lifted = { drag.lift.value },
                         modifier = Modifier.offset { IntOffset(0, drag.heldTop.roundToInt()) },
                     )
-                }
-            }
-        }
-    }
-}
-
-/**
- * How far in from either end of the list a carried song starts scrolling it, and how fast it scrolls
- * once it's right at the edge: about six rows a second (BitChord's numbers).
- */
-private val QueueEdgeZone = 40.dp
-private val QueueEdgeSpeed = 340.dp
-
-/**
- * The pace, in pixels a second, to scroll the list at while a song spanning [top] to [bottom] is held
- * in a list showing [viewportStart] to [viewportEnd]: negative towards its start, positive towards its
- * end, nothing while it's clear of both. From a fifth of [speed] as it enters the [zone], so the list
- * visibly moves at once, up to all of it at the edge.
- */
-internal fun edgeScrollSpeed(top: Float, bottom: Float, viewportStart: Int, viewportEnd: Int, zone: Float, speed: Float): Float {
-    if (zone <= 0f) return 0f
-    val intoStart = (viewportStart + zone) - top
-    val intoEnd = bottom - (viewportEnd - zone)
-    val reach = when {
-        intoStart > 0f && intoEnd <= 0f -> -intoStart
-        intoEnd > 0f && intoStart <= 0f -> intoEnd
-        else -> return 0f
-    }
-    val ramp = speed * (0.2f + 0.8f * (abs(reach) / zone).coerceAtMost(1f))
-    return if (reach < 0f) -ramp else ramp
-}
-
-@Composable
-private fun rememberQueueDrag(list: androidx.compose.foundation.lazy.LazyListState, rows: List<QueueEntry>, onMove: (Int, Int) -> Unit): QueueDrag {
-    val scope = rememberCoroutineScope()
-    val drag = remember(list) { QueueDrag(list, scope) }
-    drag.rows = rows
-    drag.onMove = onMove
-    with(LocalDensity.current) {
-        drag.edgeZone = QueueEdgeZone.toPx()
-        drag.edgeSpeed = QueueEdgeSpeed.toPx()
-    }
-    // Held near either edge, the song scrolls the list under itself. The finger stays put, so each
-    // frame's scroll is settled as if the list had moved and the song hadn't: it trades places with
-    // the rows going past on the same terms.
-    val direction = drag.autoScrollDir
-    LaunchedEffect(drag, direction) {
-        if (direction == 0) return@LaunchedEffect
-        list.scroll {
-            var previous = withFrameNanos { it }
-            while (true) {
-                val now = withFrameNanos { it }
-                // A dropped frame paid back in full lands as a lurch, so it isn't.
-                val seconds = ((now - previous) / 1_000_000_000f).coerceAtMost(1f / 30f)
-                previous = now
-                if (scrollBy(drag.autoScrollSpeed * seconds) == 0f) break
-                drag.scrolled()
-            }
-        }
-    }
-    return drag
-}
-
-/**
- * The one move Up next can have at a time (BitChord's `QueueDrag`). Everything turns on where the finger
- * holds the song's middle in the list's view; only the finger moves it. Swaps are read off the live
- * layout against it, each sent to the queue the moment the song crosses a neighbour, and the song itself
- * is drawn at [heldTop] over the list, never from its own row, which jumps a whole row the frame a swap
- * lands. Let go, it settles into its row on a spring.
- */
-@androidx.compose.runtime.Stable
-private class QueueDrag(private val list: androidx.compose.foundation.lazy.LazyListState, private val scope: kotlinx.coroutines.CoroutineScope) {
-    var rows: List<QueueEntry> = emptyList()
-    var onMove: (Int, Int) -> Unit = { _, _ -> }
-    var edgeZone = 0f
-    var edgeSpeed = 0f
-
-    /** The song in hand; null at rest. */
-    var held by mutableStateOf<QueueEntry?>(null)
-        private set
-
-    /** Where the song in hand is drawn: its top in the list's view, kept on screen. */
-    var heldTop by mutableFloatStateOf(0f)
-        private set
-
-    /** How far it has lifted out of the list. */
-    val lift = Animatable(0f)
-
-    /** -1, 0 or 1: state, as it starts and stops the scrolling. */
-    var autoScrollDir by mutableIntStateOf(0)
-        private set
-
-    /** Signed, pixels a second. Not state: only the scrolling reads it, once a frame. */
-    var autoScrollSpeed = 0f
-        private set
-
-    private var heldCenter = 0f
-    private var heldSize = 0
-
-    /** Where the last swap sent will put the song, until the list shows it there. */
-    private var awaiting: Int? = null
-    private var landing: kotlinx.coroutines.Job? = null
-
-    fun start(key: String): Boolean {
-        if (held != null) return false
-        val entry = rows.firstOrNull { it.key == key } ?: return false
-        val item = list.layoutInfo.visibleItemsInfo.firstOrNull { it.key == key } ?: return false
-        heldSize = item.size
-        heldCenter = item.offset + item.size / 2f
-        heldTop = item.offset.toFloat()
-        awaiting = null
-        held = entry
-        scope.launch { lift.animateTo(1f, Motion.bouncy()) }
-        return true
-    }
-
-    fun drag(deltaY: Float) = settle(deltaY)
-
-    fun scrolled() = settle(0f)
-
-    /** Let go: into its row on a spring, then the row shows again. [settle] false: gone at once. */
-    fun end(key: String, settle: Boolean = true) {
-        if (held?.key != key || landing?.isActive == true) return
-        awaiting = null
-        setAutoScroll(0f)
-        val slot = list.layoutInfo.visibleItemsInfo.firstOrNull { it.key == key }
-        if (!settle || slot == null) {
-            held = null
-            scope.launch { lift.snapTo(0f) }
-            return
-        }
-        landing = scope.launch {
-            kotlinx.coroutines.coroutineScope {
-                launch {
-                    // Into its row as the row is now, every frame: a list still moving under it (a fling,
-                    // a song arriving above) mustn't leave it landing where its row was when it was let go.
-                    val glide = app.aether.core.designsystem.theme.FluidValue(heldTop, FluidSpring.Snappy)
-                    var target = slot.offset.toFloat()
-                    var last = withFrameNanos { it }
-                    while (true) {
-                        val now = withFrameNanos { it }
-                        list.layoutInfo.visibleItemsInfo.firstOrNull { it.key == key }?.let { target = it.offset.toFloat() }
-                        glide.retarget(target)
-                        heldTop = glide.step(((now - last) / 1e9f).coerceIn(0f, 1f / 30f))
-                        last = now
-                        if (glide.resting) break
-                    }
-                }
-                launch { lift.animateTo(0f, Motion.snappy()) }
-            }
-            held = null
-        }
-    }
-
-    private fun settle(deltaY: Float) {
-        val key = held?.key ?: return
-        if (landing?.isActive == true) return
-        val rows = rows
-        val info = list.layoutInfo
-        val items = info.visibleItemsInfo
-        val half = heldSize / 2f
-        // Stopped at the ends of the songs it can trade with, where those are on screen.
-        var center = heldCenter + deltaY
-        rows.firstOrNull()?.let { f -> items.firstOrNull { it.key == f.key }?.let { center = center.coerceAtLeast(it.offset + half) } }
-        rows.lastOrNull()?.let { l -> items.firstOrNull { it.key == l.key }?.let { center = center.coerceAtMost(it.offset + it.size - half) } }
-        heldCenter = center
-        val top = center - half
-        val minTop = info.viewportStartOffset.toFloat()
-        heldTop = top.coerceIn(minTop, (info.viewportEndOffset - heldSize).toFloat().coerceAtLeast(minTop))
-
-        // Its row is out of view: nothing to swap against until the list brings it back.
-        val dragged = items.firstOrNull { it.key == key } ?: return setAutoScroll(0f)
-        aimAutoScroll(top, key)
-        // A swap already sent but not laid out yet: deciding another off the old layout would send it twice.
-        awaiting?.let {
-            if (dragged.index != it) return
-            awaiting = null
-        }
-        val target = items
-            .filter { item -> item.key != key && rows.any { it.key == item.key } }
-            .minByOrNull { abs(it.offset + it.size / 2f - center) }
-            ?: return
-        // Half a row of overlap a swap, so a song isn't traded back and forth over a pixel of travel.
-        if (abs(center - (target.offset + target.size / 2f)) > target.size / 2f) return
-        // The list keeps its place by its first visible row: move that one while there's list above it
-        // and the whole list follows by a row. Wait for the scroll to bring the next one in.
-        if (target.index == list.firstVisibleItemIndex && list.canScrollBackward) return
-        val from = rows.firstOrNull { it.key == key }?.index ?: return
-        val to = rows.firstOrNull { it.key == target.key }?.index ?: return
-        onMove(from, to)
-        awaiting = target.index
-    }
-
-    /** Only while there's a song that way to trade with, and list left to scroll. */
-    private fun aimAutoScroll(top: Float, key: String) {
-        val info = list.layoutInfo
-        val speed = edgeScrollSpeed(top, top + heldSize, info.viewportStartOffset, info.viewportEndOffset, edgeZone, edgeSpeed)
-        val blocked = when {
-            speed < 0f -> rows.firstOrNull()?.key == key || !list.canScrollBackward
-            speed > 0f -> rows.lastOrNull()?.key == key || !list.canScrollForward
-            else -> true
-        }
-        setAutoScroll(if (blocked) 0f else speed)
-    }
-
-    private fun setAutoScroll(speed: Float) {
-        autoScrollSpeed = speed
-        val direction = when {
-            speed > 0f -> 1
-            speed < 0f -> -1
-            else -> 0
-        }
-        if (autoScrollDir != direction) autoScrollDir = direction
-    }
-}
-
-/**
- * One song in Up next: touched, it plays; its handle (three hairlines, as iOS draws its own) moves it,
- * and so does a long press anywhere on it. [lifted] is the copy drawn under the finger while it's carried.
- */
-@Composable
-private fun QueueRow(
-    track: Track,
-    current: Boolean,
-    /** Automix is bringing this song in: it can't be moved or taken out until it plays. */
-    mixingIn: Boolean,
-    movable: Boolean,
-    onPlay: () -> Unit,
-    onRemove: () -> Unit,
-    modifier: Modifier = Modifier,
-    lifted: () -> Float = { 0f },
-    /** False for the copy under the finger: the touch stays with the row in the list. */
-    interactive: Boolean = true,
-    onDragStart: () -> Unit = {},
-    onDrag: (Float) -> Unit = {},
-    onDragEnd: () -> Unit = {},
-) {
-    val start by rememberUpdatedState(onDragStart)
-    val move by rememberUpdatedState(onDrag)
-    val end by rememberUpdatedState(onDragEnd)
-    val dragging = movable && interactive
-    Row(
-        modifier
-            .fillMaxWidth()
-            .graphicsLayer {
-                val l = lifted()
-                val k = 1f + 0.035f * l
-                scaleX = k
-                scaleY = k
-                shadowElevation = 16.dp.toPx() * l
-                shape = Corners.Medium
-                clip = false
-                alpha = if (mixingIn) 0.55f else 1f
-            }
-            // Lifted, it's a card of its own: dark beneath, so the songs it passes over don't show
-            // through, and lit at its rim as the selector is.
-            .drawWithCache {
-                val outline = Corners.Medium.createOutline(size, layoutDirection, this)
-                onDrawBehind {
-                    val l = lifted().coerceIn(0f, 1f)
-                    if (l > 0.004f) drawOutline(outline, Color(0xFF151515).copy(alpha = 0.96f * l))
-                }
-            }
-            .litDrop(Corners.Medium) { lifted() * 0.9f }
-            .then(
-                if (!dragging) Modifier else Modifier.pointerInput(Unit) {
-                    detectDragGesturesAfterLongPress(
-                        onDragStart = { start() },
-                        onDragEnd = { end() },
-                        onDragCancel = { end() },
-                    ) { change, amount ->
-                        change.consume()
-                        move(amount.y)
-                    }
-                },
-            ),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Box(Modifier.weight(1f).padding(start = 6.dp)) {
-            TrackRow(track, onClick = if (interactive) onPlay else ({}), playing = current, trailing = {})
-        }
-        if (mixingIn) {
-            // Already playing, rising under this song: it stays where it is until it's on.
-            Strapline("Mixing in", Modifier.padding(end = 12.dp))
-        } else if (!current) {
-            IconAction(Glyph.Close, "Remove from queue", if (interactive) onRemove else ({}), size = 14.dp)
-            Box(
-                Modifier
-                    .size(44.dp)
-                    .semantics { contentDescription = "Move ${track.title}" }
-                    .then(
-                        if (!dragging) Modifier else Modifier.pointerInput(Unit) {
-                            detectDragGestures(
-                                onDragStart = { start() },
-                                onDragEnd = { end() },
-                                onDragCancel = { end() },
-                            ) { change, amount ->
-                                change.consume()
-                                move(amount.y)
-                            }
-                        },
-                    ),
-                contentAlignment = Alignment.Center,
-            ) {
-                Canvas(Modifier.size(18.dp, 12.dp)) {
-                    val c = Ink.White.copy(alpha = if (lifted() > 0.5f) 0.95f else 0.45f)
-                    val w = 1.2.dp.toPx()
-                    for (k in 0..2) {
-                        val yy = size.height * k / 2f
-                        drawLine(c, Offset(0f, yy), Offset(size.width, yy), strokeWidth = w, cap = androidx.compose.ui.graphics.StrokeCap.Round)
-                    }
                 }
             }
         }

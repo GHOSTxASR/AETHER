@@ -109,9 +109,9 @@ class Finder(
     /**
      * [call], asked again when its answer was lost: a wait between, doubling. Refused for asking too
      * fast, everyone waits as long as the service says. No connection, or a service that answers none
-     * of [ATTEMPTS] tries, stops the import, keeping what's done: going on, every song would wait out
-     * its own tries and come back missing. A request the service refuses as such (a 4xx) is just this
-     * question unanswered.
+     * of [ATTEMPTS] tries or turns every one of them away, stops the import, keeping what's done: going
+     * on, every song would wait out its own tries and come back missing. A request the service refuses as
+     * such (a 4xx) is just this question unanswered.
      */
     private suspend fun <T> patiently(call: suspend () -> Outcome<T>): T? {
         var wait = FIRST_WAIT_MS
@@ -121,7 +121,10 @@ class Finder(
             when (val r = call()) {
                 is Outcome.Ok -> return r.value
                 is Outcome.Err -> when (val e = r.error) {
-                    is SourceError.RateLimited -> resumeAt = maxOf(resumeAt, now() + (e.retryAfterMs ?: wait))
+                    is SourceError.RateLimited -> {
+                        resumeAt = maxOf(resumeAt, now() + (e.retryAfterMs ?: wait))
+                        if (attempt == ATTEMPTS) throw NoConnection(unanswered = true)
+                    }
                     SourceError.Offline -> throw NoConnection()
                     SourceError.Network -> {
                         if (!online()) throw NoConnection()

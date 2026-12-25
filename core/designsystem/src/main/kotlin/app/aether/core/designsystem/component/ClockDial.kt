@@ -45,7 +45,7 @@ import androidx.compose.runtime.State
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.drawscope.clipPath
+import app.aether.core.designsystem.theme.separate
 import app.aether.core.designsystem.theme.FluidSpring
 import app.aether.core.designsystem.theme.FluidValue
 import app.aether.core.designsystem.theme.retained
@@ -182,19 +182,23 @@ fun ClockDial(
                 }
             },
     ) {
+        // Only a crossing changes the ticks. Keep the original 0.6° lead under the hand,
+        // without uploading a changing wedge mask twice for every step of a playing video.
+        val passed by remember(head) { derivedStateOf {
+            val shown = if (scrub != null) glided else hand.floatValue
+            if (shown <= 0f) -1 else ((shown + 0.6f / 180f) * Marks).toInt().coerceAtMost(Marks)
+        } }
         Spacer(
-            // A picture of itself, drawn again only when its hand moves (twelve times a second at
-            // most): under something that moves every frame (Automix's dots), its sixty marks aren't
-            // drawn again on each one.
             Modifier.fillMaxSize().retained().drawWithCache {
-                // The marks, made once: every short mark one path, every long one another. A frame
-                // then draws them twice (dim, and bright where the hand has passed, through a wedge).
                 val r = radiusOf(size.width, size.height, Foot.toPx(), Crown.toPx())
                 val pivot = Offset(size.width / 2f, size.height - Foot.toPx())
                 val long = 13.dp.toPx()
                 val short = 6.dp.toPx()
                 val minor = Path()
                 val major = Path()
+                val litMinor = Path()
+                val litMajor = Path()
+                val last = passed
                 for (i in 0..Marks) {
                     val a = PI.toFloat() * (1f - i / Marks.toFloat())
                     val dir = Offset(cos(a), -sin(a))
@@ -202,27 +206,16 @@ fun ClockDial(
                     val from = pivot + dir * (r - if (isMajor) long else short)
                     val to = pivot + dir * r
                     (if (isMajor) major else minor).apply { moveTo(from.x, from.y); lineTo(to.x, to.y) }
+                    if (i <= last) (if (isMajor) litMajor else litMinor).apply { moveTo(from.x, from.y); lineTo(to.x, to.y) }
                 }
                 val minorStroke = Stroke(1.dp.toPx(), cap = StrokeCap.Round)
                 val majorStroke = Stroke(1.4.dp.toPx(), cap = StrokeCap.Round)
                 val inner = r - long - 7.dp.toPx()
-                val wedge = Path()
-                val reach = r + 16.dp.toPx()
                 onDrawBehind {
-                    val shown = if (scrub != null) glided else hand.floatValue
                     drawPath(minor, Ink.White.copy(alpha = 0.18f), style = minorStroke)
                     drawPath(major, Ink.White.copy(alpha = 0.4f), style = majorStroke)
-                    if (shown > 0f) {
-                        // The marks the hand has passed, brighter: the same paths, through a wedge to the hand.
-                        wedge.reset()
-                        wedge.moveTo(pivot.x, pivot.y)
-                        wedge.arcTo(androidx.compose.ui.geometry.Rect(pivot, reach), 180f, 180f * shown + 0.6f, false)
-                        wedge.close()
-                        clipPath(wedge) {
-                            drawPath(minor, Ink.White.copy(alpha = 0.58f), style = minorStroke)
-                            drawPath(major, Ink.White.copy(alpha = 0.92f), style = majorStroke)
-                        }
-                    }
+                    drawPath(litMinor, Ink.White.copy(alpha = 0.58f), style = minorStroke)
+                    drawPath(litMajor, Ink.White.copy(alpha = 0.92f), style = majorStroke)
                     // A hairline arc just inside the marks, so the dial reads as one instrument.
                     drawArc(
                         Ink.White.copy(alpha = 0.08f),
@@ -247,7 +240,15 @@ fun ClockDial(
                             style = Stroke(2.dp.toPx(), cap = StrokeCap.Round),
                         )
                     }
-                    // The hand: thin, red, from inside the marks to just past them, with a bead at its foot.
+                }
+            },
+        )
+        Spacer(
+            Modifier.fillMaxSize().separate().drawWithCache {
+                val r = radiusOf(size.width, size.height, Foot.toPx(), Crown.toPx())
+                val pivot = Offset(size.width / 2f, size.height - Foot.toPx())
+                onDrawBehind {
+                    val shown = if (scrub != null) glided else hand.floatValue
                     val a = PI.toFloat() * (1f - shown)
                     val dir = Offset(cos(a), -sin(a))
                     val foot = pivot + dir * (r * 0.74f)

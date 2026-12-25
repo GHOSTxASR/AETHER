@@ -25,8 +25,11 @@ internal interface UpdateInstaller {
     /** What the downloaded file is, as Android reads it. */
     fun inspect(file: File): ApkCheck
 
-    /** Hands the file to Android's installer, which asks the listener to confirm. */
-    fun install(file: File)
+    /**
+     * Hands the file to Android's installer, which asks the listener to confirm; [compiled], with the list
+     * of what to compile as it's installed ([InstallProfile]).
+     */
+    fun install(file: File, compiled: Boolean)
 }
 
 internal enum class ApkCheck {
@@ -69,16 +72,22 @@ internal class PackageUpdateInstaller(context: Context) : UpdateInstaller {
         return if (archive.longVersionCode > installed) ApkCheck.UPDATE else ApkCheck.NOT_NEWER
     }
 
-    override fun install(file: File) {
+    override fun install(file: File, compiled: Boolean) {
+        val list = if (compiled) InstallProfile.of(app, file) else null
         val installer = pm.packageInstaller
         val params = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL).apply {
             setAppPackageName(app.packageName)
-            setSize(file.length())
+            setSize(file.length() + (list?.size ?: 0))
         }
         val id = installer.createSession(params)
         installer.openSession(id).use { session ->
             session.openWrite("aether.apk", 0, file.length()).use { out ->
                 file.inputStream().use { it.copyTo(out, 64 * 1024) }
+                session.fsync(out)
+            }
+            // Under the APK's own name, which is how Android knows it's that one's.
+            if (list != null) session.openWrite("aether.dm", 0, list.size.toLong()).use { out ->
+                out.write(list)
                 session.fsync(out)
             }
             val status = Intent(app, UpdateInstallReceiver::class.java).setAction(ACTION_STATUS)
@@ -119,10 +128,20 @@ class UpdateInstallReceiver : BroadcastReceiver() {
             PackageInstaller.STATUS_FAILURE_ABORTED -> updates?.installFinished(InstallOutcome.CANCELLED, null)
             else -> {
                 Log.w("AetherUpdate", "install failed: status $status")
-                updates?.installFinished(InstallOutcome.FAILED, intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE))
+                val unfit = status == PackageInstaller.STATUS_FAILURE_INVALID || status == PackageInstaller.STATUS_FAILURE
+                updates?.installFinished(if (unfit) InstallOutcome.UNFIT else InstallOutcome.FAILED, intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE))
             }
         }
     }
 }
 
-internal enum class InstallOutcome { DONE, CANCELLED, FAILED }
+internal enum class InstallOutcome {
+    DONE,
+    CANCELLED,
+
+    /** Android found something wrong with what it was handed. */
+    UNFIT,
+
+    /** Anything else: no room for it, or something on the phone that won't have it. */
+    FAILED,
+}

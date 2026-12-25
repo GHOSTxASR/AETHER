@@ -1,6 +1,59 @@
-# AETHER's own code, marked hot and for loading at start-up: wildcards rather than a recorded
-# profile, as BitChord ships (a recorded one can only cover the paths the recording walked, and goes
-# stale with every change). The libraries bring their own. What this buys is the first time anything
-# runs: the first page opened, the first folder flown, without the interpreter's stumble.
+# What Android compiles of AETHER as it installs it, and loads as it starts: wildcards rather than a
+# recorded profile, as BitChord ships (a recorded one can only cover the paths the recording walked, and
+# goes stale with every change).
+#
+# It counts only where the list goes with the APK: an update AETHER fetched itself (update/InstallProfile.kt),
+# or adb install-multiple with the .dm the build makes. Installed by the APK alone, AETHER runs interpreted
+# until the phone next lies idle and charging.
 HSPLapp/aether/**->**(**)**
 Lapp/aether/**;
+
+# The libraries it runs on. Some bring a list of their own, for what every app does; the rest bring none, and
+# drawing and reading are mostly theirs. Measured on the A059 with these beside AETHER's own: a start of
+# 410 to 490 ms for 500 to 560, for 46 MB of compiled code on the phone.
+HSPLcom/kyant/**->**(**)**
+Lcom/kyant/**;
+HSPLkotlinx/coroutines/**->**(**)**
+Lkotlinx/coroutines/**;
+HSPLkotlinx/serialization/**->**(**)**
+Lkotlinx/serialization/**;
+HSPLkotlin/**->**(**)**
+Lkotlin/**;
+HSPLandroidx/collection/**->**(**)**
+Landroidx/collection/**;
+HSPLandroidx/lifecycle/**->**(**)**
+Landroidx/lifecycle/**;
+HSPLandroidx/activity/**->**(**)**
+Landroidx/activity/**;
+HSPLandroidx/navigationevent/**->**(**)**
+Landroidx/navigationevent/**;
+HSPLandroidx/savedstate/**->**(**)**
+Landroidx/savedstate/**;
+HSPLandroidx/room3/**->**(**)**
+Landroidx/room3/**;
+HSPLandroidx/sqlite/**->**(**)**
+Landroidx/sqlite/**;
+HSPLcoil3/**->**(**)**
+Lcoil3/**;
+HSPLokio/**->**(**)**
+Lokio/**;
+HSPLokhttp3/**->**(**)**
+Lokhttp3/**;
+HSPLandroidx/media3/common/**->**(**)**
+Landroidx/media3/common/**;
+HSPLandroidx/media3/session/**->**(**)**
+Landroidx/media3/session/**;
+HSPLandroidx/media3/datasource/**->**(**)**
+Landroidx/media3/datasource/**;
+HSPLandroidx/media3/exoplayer/**->**(**)**
+Landroidx/media3/exoplayer/**;
+HSPLandroidx/compose/ui/**->**(**)**
+Landroidx/compose/ui/**;
+HSPLandroidx/compose/runtime/**->**(**)**
+Landroidx/compose/runtime/**;
+HSPLandroidx/compose/foundation/**->**(**)**
+Landroidx/compose/foundation/**;
+HSPLandroidx/compose/animation/core/**->**(**)**
+Landroidx/compose/animation/core/**;
+HSPLandroidx/emoji2/**->**(**)**
+Landroidx/emoji2/**;

@@ -1,33 +1,21 @@
 package app.aether.ui.library
 
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
-import app.aether.core.designsystem.art.edgeRefraction
 import app.aether.core.designsystem.component.AlbumCard
-import app.aether.core.designsystem.component.GlassButton
-import app.aether.core.designsystem.component.GlassCircle
-import app.aether.core.designsystem.component.Glyph
 import app.aether.core.designsystem.component.Loading
 import app.aether.core.designsystem.component.Notice
 import app.aether.core.designsystem.component.SectionHeading
-import app.aether.core.designsystem.component.StepIndicator
 import app.aether.core.designsystem.theme.Space
 import app.aether.core.designsystem.theme.separate
 import app.aether.core.model.Album
@@ -42,10 +30,14 @@ import app.aether.ui.FolderLink
 import app.aether.ui.LocalActions
 import app.aether.ui.Route
 import app.aether.ui.common.Colophon
-import app.aether.ui.common.TrackList
 import app.aether.ui.common.rememberPageListState
 import app.aether.ui.detail.AlbumHero
 import app.aether.ui.detail.BackLine
+import app.aether.ui.detail.sleeveTracks
+import app.aether.ui.rememberStagedRows
+import app.aether.ui.common.ShelfRow
+import app.aether.ui.common.ShelfSpace
+import app.aether.ui.detail.UnderKeys
 
 /**
  * An album made of what plays without a connection: songs on the phone, grouped as the phone groups
@@ -115,31 +107,22 @@ fun OfflineShelves() {
     if (phone.isNotEmpty()) {
         AlbumShelf("On this phone", "Plays without a connection", phone) { actions.nav.open(Route.OnThisPhone()) }
     } else {
-        Column(Modifier.separate().fillMaxWidth().padding(top = 52.dp)) {
+        Column(Modifier.separate().fillMaxWidth().padding(top = ShelfSpace.Above)) {
             SectionHeading("On this phone", strapline = "Plays without a connection")
-            Spacer(Modifier.height(18.dp))
-            Row(Modifier.fillMaxWidth().padding(horizontal = Space.edge, vertical = 22.dp)) { FolderLink(music.allCard.preview, music.allCard.route) }
+            Row(Modifier.fillMaxWidth().padding(start = Space.edge, end = Space.edge, top = ShelfSpace.Heading, bottom = ShelfSpace.Under)) { FolderLink(music.allCard.preview, music.allCard.route) }
         }
     }
-    if (kept.isNotEmpty()) AlbumShelf("Kept", "Kept on this phone", kept) { actions.nav.open(Route.Kept) }
+    if (kept.isNotEmpty()) AlbumShelf("Kept", "Downloaded", kept) { actions.nav.open(Route.Kept) }
 }
 
 @Composable
 private fun AlbumShelf(title: String, strapline: String, albums: List<OfflineAlbum>, onMore: () -> Unit) {
     val actions = LocalActions.current
-    val state = rememberLazyListState()
-    Column(Modifier.separate().fillMaxWidth().padding(top = 52.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+    Column(Modifier.separate().fillMaxWidth().padding(top = ShelfSpace.Above)) {
         SectionHeading(title, strapline = strapline, onMore = onMore)
-        Spacer(Modifier.height(18.dp))
-        LazyRow(
-            state = state,
-            modifier = Modifier.fillMaxWidth().edgeRefraction(state),
-            contentPadding = PaddingValues(horizontal = Space.edge, vertical = 22.dp),
-            horizontalArrangement = Arrangement.spacedBy(14.dp),
-        ) {
+        ShelfRow {
             items(albums, key = { it.key }) { album -> AlbumCard(album.asAlbum(), onClick = { actions.nav.open(Route.OfflineAlbum(album.key)) }) }
         }
-        StepIndicator(state, Modifier.offset(y = (-6).dp))
     }
 }
 
@@ -151,21 +134,20 @@ fun OfflineAlbumScreen(key: String) {
     val album = remember(music, key) {
         if (key.startsWith("kept:")) keptAlbums(music.kept).firstOrNull { it.key == key } else phoneAlbums(music.songs).firstOrNull { it.key == key }
     }
+    val page = remember(album) { album?.page() }
+    val various = remember(album) { album?.various == true }
+    val play: (Int) -> Unit = { i -> if (album != null) actions.play(album.tracks, i) }
+    val staged = rememberStagedRows(album != null)
     LazyColumn(Modifier.fillMaxSize(), state = rememberPageListState(), contentPadding = PaddingValues(bottom = 0.dp)) {
         when {
-            album != null -> {
-                val page = album.page()
+            album != null && page != null -> {
                 item(key = "hero") { AlbumHero(page, onArtist = null) }
                 item(key = "actions") {
-                    Column(Modifier.fillMaxWidth().padding(top = 10.dp, bottom = 34.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                            GlassCircle(Glyph.Shuffle, "Shuffle", { actions.shuffle(album.tracks) }, size = 50.dp)
-                            GlassButton("Play", onClick = { actions.play(album.tracks, 0) })
-                            GlassCircle(Glyph.Plus, "Add to queue", { actions.playback.addToQueue(album.tracks) }, size = 50.dp)
-                        }
-                    }
+                    PlayRow(album.tracks, Modifier.padding(top = 10.dp, bottom = UnderKeys))
                 }
-                item(key = "tracks") { TrackList(album.tracks, numbered = true, artists = album.various) }
+                val n = staged.value
+                if (n > 0) sleeveTracks(album.tracks, keyPrefix = "t", count = n, artists = various, onPlay = play)
+                if (n != Int.MAX_VALUE) return@LazyColumn
             }
             !music.scanned && key.startsWith("phone:") -> {
                 item { BackLine() }

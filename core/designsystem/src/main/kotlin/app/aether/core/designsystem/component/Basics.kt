@@ -8,6 +8,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ColorProducer
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -24,6 +25,7 @@ fun Txt(
     align: TextAlign? = null,
     maxLines: Int = Int.MAX_VALUE,
     upper: Boolean = false,
+    minLines: Int = 1,
 ) {
     // A style asking for capitals' forms (`case`) is set in capitals.
     val caps = upper || style.fontFeatureSettings?.contains("case") == true
@@ -32,7 +34,29 @@ fun Txt(
         modifier = modifier,
         style = style.copy(color = color, textAlign = align ?: style.textAlign),
         maxLines = maxLines,
+        minLines = minLines,
         overflow = TextOverflow.Ellipsis,
+    )
+}
+
+/** Text whose [color] is asked for as it's drawn: one that keeps changing sets no type again and composes nothing. */
+@Composable
+fun Txt(
+    text: String,
+    style: TextStyle,
+    color: ColorProducer,
+    modifier: Modifier = Modifier,
+    maxLines: Int = Int.MAX_VALUE,
+    upper: Boolean = false,
+) {
+    val caps = upper || style.fontFeatureSettings?.contains("case") == true
+    BasicText(
+        text = text.withoutEmoji().let { if (caps) it.uppercase() else it },
+        modifier = modifier,
+        style = style,
+        maxLines = maxLines,
+        overflow = TextOverflow.Ellipsis,
+        color = color,
     )
 }
 

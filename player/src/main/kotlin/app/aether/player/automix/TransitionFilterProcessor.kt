@@ -91,6 +91,9 @@ class TransitionFilterProcessor : BaseAudioProcessor() {
      */
     val loop = LoopMixPort()
 
+    /** Where this sink's song is being heard (AETHER), reached by the same route. */
+    val heard = HeardClock()
+
     // ---- Echo out ------------------------------------------------------------
     //
     // A feedback delay after the filters, for Advanced Automix's echo out: the

@@ -27,9 +27,13 @@ import app.aether.core.model.EqProfile
 import app.aether.core.data.PlaylistSnapshots
 import app.aether.player.PlaybackEnvironment
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.conflate
+import kotlinx.coroutines.flow.drop
 import app.aether.sources.youtube.YouTubeSource
 import app.aether.sources.youtube.YouTubeStreamResolver
 import app.aether.ui.common.Catalog
+import app.aether.ui.common.HomeKey
 import app.aether.ytmusic.YouTubeMusic
 import coil3.ImageLoader
 import coil3.PlatformContext
@@ -102,6 +106,9 @@ class Container(app: Application) {
     val local = LocalSource(app) { uri -> downloads.files.isKept(uri) }
     val sources = SourceManager(listOf(youtube, local), primaryId = youtube.id)
     val catalog = Catalog()
+
+    /** Home's page, asked for while the opening film plays: Home finds the answer waiting. */
+    fun askHomeAhead() = catalog.askAhead(HomeKey, scope) { sources.primary.home() }
 
     /** What each catalogue playlist holds, as last seen, for its kept songs to be found offline. */
     val snapshots = PlaylistSnapshots(app)
@@ -286,11 +293,18 @@ class AetherApp : Application(), PlaybackEnvironment, SingletonImageLoader.Facto
     lateinit var container: Container
         private set
 
+    @OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
     override fun onCreate() {
         super.onCreate()
         CrashNote.keep(this)
+        // What's written on AETHER's pages stays on them: Android has a service that reads apps' screens
+        // (content capture), and to feed it Compose walked the whole page, on the main thread, some thirty
+        // times in every slide between rooms. Neither TalkBack nor autofill is part of it.
+        androidx.compose.ui.contentcapture.ContentCaptureManager.isEnabled = false
         container = Container(this)
         keepCoversOffline()
+        // A widget whose cover couldn't be had is drawn again when the connection comes back (one that's whole isn't sent again).
+        container.scope.launch { container.online.now.drop(1).collect { up -> if (up) app.aether.widget.MediaWidget.refresh(this@AetherApp) } }
         container.playlistSync.start()
         container.accountPlaylists.start()
         // Casting: the TVs on this Wi-Fi can be listed from the first screen, and AETHER's own receiver is
@@ -301,22 +315,34 @@ class AetherApp : Application(), PlaybackEnvironment, SingletonImageLoader.Facto
 
     /**
      * A kept song plays without a connection, so its cover must show without one too: each kept song's
-     * cover, at every size the catalogue gives, is fetched into the image cache once as it's kept.
+     * cover, at every size the catalogue gives, is on the phone in the image cache. Those there already are
+     * left alone (every one was read and decoded again each time the app started); the rest are fetched one
+     * after another while there's a connection, as files, with nothing decoded.
      */
+    @OptIn(coil3.annotation.ExperimentalCoilApi::class)
     private fun keepCoversOffline() {
-        val fetched = HashSet<String>()
-        container.scope.launch {
-            container.downloads.entries.collect { entries ->
-                val loader = coil3.SingletonImageLoader.get(this@AetherApp)
-                entries.values.filter { it.status == app.aether.player.Downloads.Status.Kept }
-                    .flatMap { e -> e.track.artwork.sizes.map { it.url } }
-                    .filter { it.startsWith("http") && fetched.add(it) }
-                    .forEach { url ->
-                        loader.enqueue(
+        container.scope.launch(Dispatchers.IO) {
+            val loader = coil3.SingletonImageLoader.get(this@AetherApp)
+            // On the phone, or asked for with a connection and not to be had.
+            val settled = HashSet<String>()
+            combine(container.downloads.entries, container.online.now) { entries, up -> entries to up }.conflate().collect { (entries, up) ->
+                for (entry in entries.values) {
+                    if (entry.status != Downloads.Status.Kept) continue
+                    for (size in entry.track.artwork.sizes) {
+                        val url = size.url
+                        if (!url.startsWith("http") || url in settled) continue
+                        val here = runCatching { loader.diskCache?.openSnapshot(url)?.use { true } }.getOrNull() == true
+                        if (!here && !up) continue
+                        if (!here) loader.execute(
                             coil3.request.ImageRequest.Builder(this@AetherApp).data(url)
-                                .memoryCachePolicy(coil3.request.CachePolicy.DISABLED).build(),
+                                .memoryCachePolicy(coil3.request.CachePolicy.DISABLED)
+                                .decoderFactory(coil3.decode.BlackholeDecoder.Factory())
+                                .build(),
                         )
+                        // Lost to the connection going, it's asked for again when it's back.
+                        if (here || container.online.now.value) settled += url
                     }
+                }
             }
         }
     }
@@ -353,7 +379,8 @@ class AetherApp : Application(), PlaybackEnvironment, SingletonImageLoader.Facto
     override fun sessionActivity(): PendingIntent? = PendingIntent.getActivity(
         this,
         0,
-        Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
+        // On Now Playing, as a tap on the widget opens it.
+        Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP).putExtra(MainActivity.EXTRA_NOW_PLAYING, true),
         PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
     )
 

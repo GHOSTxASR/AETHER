@@ -84,6 +84,9 @@ object Type {
      */
     val TitleSmall = TextStyle(fontFamily = Sans, fontWeight = FontWeight.W600, fontSize = 12.5.sp, lineHeight = 17.sp, letterSpacing = 0.05.em, fontFeatureSettings = "case")
 
+    /** Words as they were typed, in the search field and under it: the grotesk again, with no capitals forced on them. */
+    val Typed = TextStyle(fontFamily = Sans, fontWeight = FontWeight.W500, fontSize = 14.sp, lineHeight = 20.sp, letterSpacing = 0.01.em)
+
     /** What a thing is, who made it, details: the book serif, as beneath a jeweller's caption. */
     val Body = TextStyle(fontFamily = Serif, fontWeight = FontWeight.W400, fontSize = 15.5.sp, lineHeight = 20.sp)
     val Meta = TextStyle(fontFamily = Serif, fontWeight = FontWeight.W400, fontSize = 13.5.sp, lineHeight = 18.sp)

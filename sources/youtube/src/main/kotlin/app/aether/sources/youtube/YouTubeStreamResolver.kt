@@ -20,6 +20,7 @@ import kotlinx.serialization.json.putJsonObject
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.Response
 import okhttp3.RequestBody.Companion.toRequestBody
 import java.io.IOException
 import java.net.UnknownHostException
@@ -33,7 +34,8 @@ import java.util.concurrent.TimeUnit
  * Measured 2026-11-03: `VISIONOS` plays; `IOS` and `ANDROID_VR` are refused without a PoToken but
  * stay in the walk, after it, for when that changes.
  *
- * Nothing about the listener goes with these requests: a guest visitor per app, no cookies.
+ * Nothing about the listener goes with these requests: a guest visitor per app, no cookies. A guest is
+ * kept only while YouTube serves it ([asGuest]).
  */
 class YouTubeStreamResolver(
     private val http: OkHttpClient,
@@ -61,7 +63,7 @@ class YouTubeStreamResolver(
         var verdict: SourceError = SourceError.NotPlayable(null)
         for (app in order) {
             val outcome = try {
-                tryApp(app, videoId, efficient)
+                asGuest(app, leads = app == order.first()) { visitor -> tryApp(app, visitor, videoId, efficient) }
             } catch (e: UnknownHostException) {
                 return@withContext Outcome.Err(SourceError.Offline)
             } catch (e: IOException) {
@@ -77,8 +79,8 @@ class YouTubeStreamResolver(
                 is Outcome.Err -> {
                     // A song gone or private for one app is gone for all; anything else, the next app may serve.
                     if (outcome.error is SourceError.NotFound) return@withContext outcome
-                    if (outcome.error is SourceError.RateLimited) return@withContext outcome
-                    verdict = outcome.error
+                    if (outcome.error is SourceError.RateLimited || outcome.error == SourceError.Offline) return@withContext outcome
+                    verdict = strongerFailure(verdict, outcome.error)
                 }
             }
         }
@@ -89,7 +91,7 @@ class YouTubeStreamResolver(
     internal suspend fun diagnose(videoId: String): List<Pair<String, String>> = withContext(Dispatchers.IO) {
         APPS.map { app ->
             app.name to try {
-                when (val r = tryApp(app, videoId, efficient = false)) {
+                when (val r = tryApp(app, visitorFor(app)?.first, videoId, efficient = false)) {
                     is Outcome.Ok -> "serves ${r.value.codec} ${r.value.bitrateKbps} kbps"
                     is Outcome.Err -> r.error.toString()
                 }
@@ -102,7 +104,7 @@ class YouTubeStreamResolver(
     /** For the live check: every audio format each app offers for [videoId], and whether each end of it is served. */
     internal suspend fun diagnoseFormats(videoId: String): List<String> = withContext(Dispatchers.IO) {
         APPS.flatMap { app ->
-            val json = when (val r = playerOf(app, videoId)) {
+            val json = when (val r = playerOf(app, visitorFor(app)?.first, videoId)) {
                 is Outcome.Ok -> r.value
                 is Outcome.Err -> return@flatMap listOf("${app.name}: ${r.error}")
             }
@@ -122,7 +124,7 @@ class YouTubeStreamResolver(
     /** For the live check: the opening [bytes] of [videoId]'s AAC copy (itag 140), to see how its file is laid out. */
     internal suspend fun diagnoseAacHead(videoId: String, bytes: Int = 400_000): ByteArray? = withContext(Dispatchers.IO) {
         for (app in APPS) {
-            val json = (playerOf(app, videoId) as? Outcome.Ok)?.value ?: continue
+            val json = (playerOf(app, visitorFor(app)?.first, videoId) as? Outcome.Ok)?.value ?: continue
             val aac = (json.obj("streamingData")?.get("adaptiveFormats") as? JsonArray).orEmpty()
                 .mapNotNull { it as? JsonObject }
                 .firstOrNull { it.str("mimeType")?.startsWith("audio/mp4") == true && it.str("url") != null } ?: continue
@@ -167,38 +169,51 @@ class YouTubeStreamResolver(
         val order = APPS.sortedBy { if (it.name == lastServed) 0 else 1 }
         var verdict: SourceError = SourceError.NotPlayable(null)
         for (app in order) {
-            val json = try {
-                when (val r = playerOf(app, videoId)) {
-                    is Outcome.Ok -> r.value
-                    is Outcome.Err -> {
-                        if (r.error is SourceError.NotFound || r.error is SourceError.RateLimited) return@withContext r
-                        verdict = r.error
-                        continue
-                    }
-                }
+            val outcome = try {
+                asGuest(app, leads = app == order.first()) { visitor -> picturesOf(app, visitor, videoId, maxHeight) }
             } catch (e: UnknownHostException) {
                 return@withContext Outcome.Err(SourceError.Offline)
             } catch (e: IOException) {
-                verdict = SourceError.Network
-                continue
+                Outcome.Err(SourceError.Network)
             }
-            val formats = (json.obj("streamingData")?.get("adaptiveFormats") as? JsonArray).orEmpty()
-                .mapNotNull { it as? JsonObject }
-                .filter { it.str("mimeType")?.startsWith("video/") == true && it.str("url") != null }
-                .filter { (it.long("height") ?: 0) in 1..maxHeight }
-                .filter { codecRank(it) > 0 }
-            val ranked = formats.sortedWith(
-                compareByDescending<JsonObject> { it.long("height") ?: 0 }
-                    .thenByDescending { codecRank(it) }
-                    .thenBy { if ((it.long("fps") ?: 30) > 30) 1 else 0 }
-                    .thenByDescending { it.long("bitrate") ?: 0 },
-            )
-            for (format in ranked.take(3)) {
-                val url = format.str("url")!!
-                val length = format.long("contentLength") ?: url.queryLong("clen")
-                if (!serves(url, app.userAgent, length)) continue
-                val mime = format.str("mimeType")!!
-                val stream = VideoStream(
+            when (outcome) {
+                is Outcome.Ok -> {
+                    pictures[key] = outcome.value
+                    return@withContext outcome
+                }
+                is Outcome.Err -> {
+                    if (outcome.error is SourceError.NotFound || outcome.error is SourceError.RateLimited) return@withContext outcome
+                    verdict = outcome.error
+                }
+            }
+        }
+        Outcome.Err(verdict)
+    }
+
+    /** One app's pictures for [videoId], as [visitor]: the first of its best three that's served at both ends. */
+    private suspend fun picturesOf(app: App, visitor: String?, videoId: String, maxHeight: Int): Outcome<VideoStream> {
+        val json = when (val r = playerOf(app, visitor, videoId)) {
+            is Outcome.Ok -> r.value
+            is Outcome.Err -> return r
+        }
+        val formats = (json.obj("streamingData")?.get("adaptiveFormats") as? JsonArray).orEmpty()
+            .mapNotNull { it as? JsonObject }
+            .filter { it.str("mimeType")?.startsWith("video/") == true && it.str("url") != null }
+            .filter { (it.long("height") ?: 0) in 1..maxHeight }
+            .filter { codecRank(it) > 0 }
+        val ranked = formats.sortedWith(
+            compareByDescending<JsonObject> { it.long("height") ?: 0 }
+                .thenByDescending { codecRank(it) }
+                .thenBy { if ((it.long("fps") ?: 30) > 30) 1 else 0 }
+                .thenByDescending { it.long("bitrate") ?: 0 },
+        )
+        for (format in ranked.take(3)) {
+            val url = format.str("url")!!
+            val length = format.long("contentLength") ?: url.queryLong("clen")
+            if (!serves(url, app.userAgent, length)) continue
+            val mime = format.str("mimeType")!!
+            return Outcome.Ok(
+                VideoStream(
                     url = url,
                     headers = mapOf("User-Agent" to app.userAgent),
                     width = (format.long("width") ?: 0).toInt(),
@@ -206,13 +221,10 @@ class YouTubeStreamResolver(
                     mimeType = mime.substringBefore(';'),
                     codec = mime.substringAfter("codecs=\"", "").substringBefore('"').ifEmpty { null },
                     expiresAtMs = url.queryLong("expire")?.times(1000),
-                )
-                pictures[key] = stream
-                return@withContext Outcome.Ok(stream)
-            }
-            verdict = SourceError.NotPlayable(if (formats.isEmpty()) "no video" else "refused")
+                ),
+            )
         }
-        Outcome.Err(verdict)
+        return Outcome.Err(SourceError.NotPlayable(if (formats.isEmpty()) "no video" else "refused"))
     }
 
     /** H.264 decodes on every phone; VP9 on nearly all; anything else isn't asked for. */
@@ -226,8 +238,7 @@ class YouTubeStreamResolver(
     }
 
     /** One app's answer for [videoId], checked to be playable and to be the video asked for. */
-    private suspend fun playerOf(app: App, videoId: String): Outcome<JsonObject> {
-        val visitor = visitorFor(app)
+    private suspend fun playerOf(app: App, visitor: String?, videoId: String): Outcome<JsonObject> {
         val body = buildJsonObject {
             putJsonObject("context") {
                 put("client", clientContext(app, visitor))
@@ -260,8 +271,31 @@ class YouTubeStreamResolver(
         return Outcome.Ok(json)
     }
 
-    private suspend fun tryApp(app: App, videoId: String, efficient: Boolean): Outcome<Stream> {
-        val visitor = visitorFor(app)
+    /**
+     * [ask] of [app], as the guest YouTube knows it by. YouTube refuses some guests every stream it gives them,
+     * whatever the song, for as long as they last: 6 of 26 new ones, measured 2026-12-22. Kept for its six
+     * hours, such a guest left nothing playing until AETHER was started again. So a guest that's refused is let
+     * go, and the app that [leads] the walk is asked again as a new one, [GUESTS] in all. The other apps are
+     * refused whoever asks, so asking them again would only be waiting.
+     */
+    private suspend fun <T> asGuest(app: App, leads: Boolean, ask: suspend (visitor: String?) -> Outcome<T>): Outcome<T> {
+        var asked = 0
+        while (true) {
+            val guest = try {
+                visitorFor(app, stopOnRateLimit = true)
+            } catch (e: VisitorRateLimited) {
+                return Outcome.Err(e.error)
+            }
+            val answer = ask(guest?.first)
+            val refused = ((answer as? Outcome.Err)?.error as? SourceError.NotPlayable)?.reason == REFUSED
+            if (!refused || !leads) return answer
+            // Only the one refused: another song's lookup may already have found a better one.
+            if (guest != null) visitors.remove(app.name, guest)
+            if (++asked == GUESTS) return answer
+        }
+    }
+
+    private suspend fun tryApp(app: App, visitor: String?, videoId: String, efficient: Boolean): Outcome<Stream> {
         val body = buildJsonObject {
             putJsonObject("context") {
                 put("client", clientContext(app, visitor))
@@ -280,7 +314,7 @@ class YouTubeStreamResolver(
             .post(body.toString().toRequestBody(JSON))
             .build()
         val json = http.newCall(request).execute().use { r ->
-            if (r.code == 429) return Outcome.Err(SourceError.RateLimited(r.header("Retry-After")?.toLongOrNull()?.times(1000)))
+            if (r.code == 429) return Outcome.Err(SourceError.RateLimited(retryAfterMs(r)))
             if (!r.isSuccessful) return Outcome.Err(SourceError.Server(r.code))
             lenient.parseToJsonElement(r.body?.string().orEmpty()) as? JsonObject
         } ?: return Outcome.Err(SourceError.Server(null))
@@ -307,10 +341,21 @@ class YouTubeStreamResolver(
             formats.sortedWith(compareByDescending<JsonObject> { it.str("mimeType")!!.contains("opus") }.thenByDescending { it.long("bitrate") ?: 0 })
         }
         val failed = refused[videoId]?.takeIf { now() - it.second < REFUSED_MS }?.first.orEmpty()
-        for (format in ranked.filterNot { "${app.name}:${it.long("itag")}" in failed }.take(2)) {
+        val eligible = ranked.filterNot { "${app.name}:${it.long("itag")}" in failed }
+        val preferred = eligible.take(3)
+        val aac = eligible.firstOrNull { it.str("mimeType")?.substringBefore(';') == "audio/mp4" }
+        // Keep the probe budget bounded while reserving a slot for the best eligible AAC.
+        val candidates = if (aac != null && aac !in preferred) preferred.take(2) + aac else preferred
+        var verdict: SourceError = SourceError.NotPlayable(if (candidates.isEmpty()) "no audio" else "refused", retryable = candidates.isNotEmpty())
+        for (format in candidates) {
             val url = format.str("url")!!
             val length = format.long("contentLength") ?: url.queryLong("clen")
-            if (serves(url, app.userAgent, length)) {
+            val failure = audioRangeFailure(url, app.userAgent, "0-")
+                ?: if (length != null && length > 2) {
+                    audioRangeFailure(url, app.userAgent, "${length - 2}-${length - 1}", length)
+                } else null
+            if (failure is SourceError.RateLimited || failure == SourceError.Offline) return Outcome.Err(failure)
+            if (failure == null) {
                 val mime = format.str("mimeType")!!
                 return Outcome.Ok(
                     Stream(
@@ -326,8 +371,45 @@ class YouTubeStreamResolver(
                     ),
                 )
             }
+            verdict = strongerFailure(verdict, failure)
         }
-        return Outcome.Err(SourceError.NotPlayable("refused"))
+        return Outcome.Err(verdict)
+    }
+
+    private fun strongerFailure(previous: SourceError, next: SourceError): SourceError =
+        if (failureRank(previous) > failureRank(next)) previous else next
+
+    private fun failureRank(error: SourceError): Int = when {
+        error == SourceError.Network || error is SourceError.Server -> 2
+        error == SourceError.NotPlayable("refused", retryable = true) -> 1
+        else -> 0
+    }
+
+    private fun audioRangeFailure(url: String, userAgent: String, range: String, tailLength: Long? = null): SourceError? = try {
+        val request = Request.Builder().url(url).header("User-Agent", userAgent).header("Range", "bytes=$range").build()
+        probe.newCall(request).execute().use { response ->
+            when {
+                response.code == 429 -> SourceError.RateLimited(retryAfterMs(response))
+                response.code in 500..599 -> SourceError.Server(response.code)
+                !response.isSuccessful -> SourceError.NotPlayable("refused", retryable = true)
+                tailLength != null && (response.code != 206 ||
+                    response.header("Content-Range") != "bytes $range/$tailLength") -> SourceError.NotPlayable("refused", retryable = true)
+                response.body?.source()?.request(2) != true -> SourceError.NotPlayable("refused", retryable = true)
+                else -> null
+            }
+        }
+    } catch (_: UnknownHostException) {
+        SourceError.Offline
+    } catch (_: IOException) {
+        SourceError.Network
+    } catch (_: IllegalArgumentException) {
+        SourceError.NotPlayable("refused", retryable = true)
+    }
+
+    private fun retryAfterMs(response: Response): Long? {
+        val seconds = response.header("Retry-After")?.trim()?.toLongOrNull()
+        if (seconds != null) return seconds.takeIf { it in 0..Long.MAX_VALUE / 1000 }?.times(1000)
+        return response.headers.getDate("Retry-After")?.let { (it.time - now()).coerceAtLeast(0) }
     }
 
     /** Both ends of the stream answer: the open-ended request the player sends, and the last two bytes. */
@@ -348,8 +430,11 @@ class YouTubeStreamResolver(
         false
     }
 
-    private fun visitorFor(app: App): String? {
-        visitors[app.name]?.takeIf { now() - it.second < VISITOR_TTL_MS }?.let { return it.first }
+    private class VisitorRateLimited(val error: SourceError.RateLimited) : IOException()
+
+    /** The guest [app] asks as, and since when: the one it has, or a new one. Null when YouTube gives none. */
+    private fun visitorFor(app: App, stopOnRateLimit: Boolean = false): Pair<String, Long>? {
+        visitors[app.name]?.takeIf { now() - it.second < VISITOR_TTL_MS }?.let { return it }
         val body = buildJsonObject { putJsonObject("context") { put("client", clientContext(app, null)) } }
         val request = Request.Builder()
             .url("$API/visitor_id?prettyPrint=false")
@@ -358,14 +443,18 @@ class YouTubeStreamResolver(
             .build()
         val visitor = try {
             http.newCall(request).execute().use { r ->
+                if (stopOnRateLimit && r.code == 429) {
+                    throw VisitorRateLimited(SourceError.RateLimited(retryAfterMs(r)))
+                }
                 if (!r.isSuccessful) return null
                 ((lenient.parseToJsonElement(r.body?.string().orEmpty()) as? JsonObject)?.obj("responseContext"))?.str("visitorData")
             }
+        } catch (e: VisitorRateLimited) {
+            throw e
         } catch (_: IOException) {
             null
         } ?: return null
-        visitors[app.name] = visitor to now()
-        return visitor
+        return (visitor to now()).also { visitors[app.name] = it }
     }
 
     private fun clientContext(app: App, visitor: String?): JsonObject = buildJsonObject {
@@ -392,6 +481,12 @@ class YouTubeStreamResolver(
         const val VISITOR_TTL_MS = 6 * 60 * 60 * 1000L
         const val EXPIRY_MARGIN_MS = 60_000L
         const val REFUSED_MS = 10 * 60_000L
+
+        /** What a stream that isn't served is reported as. */
+        const val REFUSED = "refused"
+
+        /** How many guests the leading app is asked as in one walk before the others are. */
+        const val GUESTS = 3
         val JSON = "application/json".toMediaType()
         val lenient = Json { ignoreUnknownKeys = true; isLenient = true }
 

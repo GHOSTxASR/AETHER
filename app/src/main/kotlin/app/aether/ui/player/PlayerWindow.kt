@@ -44,8 +44,16 @@ class PlayerWindow(val player: DragState, private val anchors: Anchors) {
         return PlayerFrame(p, screen, pill, window, radius, anchors.bounds(PillArtKey, host), found = live != null)
     }
 
+    /** How far down the screen the window's top edge is: 0 with Now Playing up. Read while drawing. */
+    fun edge(): Float = if (player.value >= Whole) 0f else frame()?.window?.top?.coerceAtLeast(0f) ?: 0f
+
     /** How far the window's top edge travels: a pull keeps that edge under the finger. */
     fun travel(): Float = frame()?.pill?.top?.takeIf { it > 1f } ?: 0f
+
+    internal companion object {
+        /** From here on it's the screen: nothing is cut, moved or faded. */
+        const val Whole = 0.9995f
+    }
 }
 
 /** One frame of the window. [found]: the pill is on screen to land on. */
@@ -81,7 +89,14 @@ object Growth {
     /** The lit rim along the island's edge: there while it's an island, gone as it becomes the screen. */
     fun rim(p: Float) = 1f - Becoming.ramp(p, 0.5f, 0.92f)
 
-    /** Now Playing's own parts, coming in once the island has room for them: 30% to 80%. */
+    /**
+     * Now Playing's head: its grabber, its keys and its heading. They ride the island's top edge, so a pull
+     * keeps the grabber under the finger and the edge never passes over them; and they're gone while the
+     * print, on its way to the pill or back, would come up against them.
+     */
+    fun head(p: Float) = Becoming.ramp(p, 0.68f, 0.94f)
+
+    /** Now Playing's other parts, coming in once the island has room for them: 30% to 80%. */
     fun bloom(p: Float) = Becoming.ramp(p, 0.3f, 0.8f)
 
     /** ...from a little smaller than they stand. */

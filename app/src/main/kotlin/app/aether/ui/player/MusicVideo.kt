@@ -87,7 +87,7 @@ class VideoSlot(val track: Track) {
             // Pictures only: the sound is the engine's.
             trackSelectionParameters = trackSelectionParameters.buildUpon().setTrackTypeDisabled(C.TRACK_TYPE_AUDIO, true).build()
             volume = 0f
-            setMediaSource(ProgressiveMediaSource.Factory(http).createMediaSource(MediaItem.fromUri(video.url)), positionMs + seekLeadMs)
+            setMediaSource(ProgressiveMediaSource.Factory(http).createMediaSource(MediaItem.fromUri(video.url)), positionMs)
             prepare()
         }.also { player = it }
     }
@@ -122,7 +122,7 @@ private fun tallest(saver: Boolean): Int = if (saver) 480 else 720
  */
 @OptIn(UnstableApi::class)
 @Composable
-fun MusicVideo(slot: VideoSlot, playing: Boolean, onGone: () -> Unit, modifier: Modifier = Modifier, onFailed: () -> Unit = {}, allowed: Boolean = true) {
+fun MusicVideo(slot: VideoSlot, playing: Boolean, onGone: () -> Unit, modifier: Modifier = Modifier, onFailed: () -> Unit = {}, allowed: Boolean = true, covered: Boolean = false) {
     val container = LocalContainer.current
     val context = LocalContext.current
     val track = slot.track
@@ -162,7 +162,9 @@ fun MusicVideo(slot: VideoSlot, playing: Boolean, onGone: () -> Unit, modifier: 
     if (slot.failed && !showing) return
     if (!on && !showing) return
 
-    val player = slot.playerFor(context, video, container.playback.positionNow())
+    val player = slot.player ?: slot.playerFor(
+        context, video, container.playback.positionNow() + if (playing && !covered) slot.seekLeadMs else 0L,
+    )
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     var resumed by remember { mutableStateOf(lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) }
     DisposableEffect(lifecycle) {
@@ -191,12 +193,17 @@ fun MusicVideo(slot: VideoSlot, playing: Boolean, onGone: () -> Unit, modifier: 
     // In step with the music: the engine's clock leads, the pictures follow it (LastWave's way). Only
     // a player that's ready is corrected, and a jump at most every so often, so that a jump still
     // loading is never jumped again; each aims ahead by what the last one took to land.
-    val running = playing && resumed && on
-    LaunchedEffect(player, running) {
-        if (!running) {
+    val visible = resumed && on && !covered
+    LaunchedEffect(player, visible, playing) {
+        if (!visible || !playing) {
             player.playWhenReady = false
             player.setPlaybackParameters(PlaybackParameters.DEFAULT)
-            player.seekTo(container.playback.positionNow())
+            // A menu, a backgrounded activity or a closing player needs no new decoder work.
+            // While paused and visible, follow actual seeks without re-seeking on every pause.
+            if (visible) container.playback.position.collect {
+                val target = container.playback.positionNow()
+                if (abs(player.currentPosition - target) > NudgeMs) player.seekTo(target)
+            }
             return@LaunchedEffect
         }
         player.playWhenReady = true

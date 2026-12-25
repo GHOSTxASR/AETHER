@@ -2,8 +2,6 @@ package app.aether.player
 
 import android.app.Notification
 import android.content.Context
-import android.os.Handler
-import android.os.Looper
 import androidx.annotation.OptIn
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.database.StandaloneDatabaseProvider
@@ -24,14 +22,18 @@ import androidx.media3.exoplayer.scheduler.Scheduler
 import app.aether.core.model.MediaId
 import app.aether.core.model.StreamPurpose
 import app.aether.core.model.Track
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import okhttp3.Call
 import java.io.File
 import java.util.concurrent.Executors
@@ -53,6 +55,14 @@ internal object AudioStore {
 
     fun cache(context: Context): SimpleCache = cache ?: synchronized(this) {
         cache ?: SimpleCache(File(context.applicationContext.filesDir, "kept"), NoOpCacheEvictor(), database(context)).also { cache = it }
+    }
+
+    /** Opens the store and its index, wherever this is called from: slow the first time, nothing after. */
+    fun open(context: Context) {
+        runCatching {
+            cache(context)
+            database(context).readableDatabase
+        }
     }
 
     @Volatile private var automix: SimpleCache? = null
@@ -163,26 +173,56 @@ class Downloads(
     /** Where [id]'s file is in the Music folder, when it's been kept there. */
     fun keptFile(id: MediaId): android.net.Uri? = files.uriOf(id)
 
+    /** Asked to look at the store again. However many ask while it's being read, one more look answers them all. */
+    private val asks = Channel<Unit>(Channel.CONFLATED)
+
     /** Starts listening once the app has finished starting (the manager needs the app whole). */
     fun start() {
-        Handler(Looper.getMainLooper()).post {
-            manager.addListener(object : DownloadManager.Listener {
-                override fun onDownloadChanged(downloadManager: DownloadManager, download: Download, finalException: Exception?) = refresh()
-                override fun onDownloadRemoved(downloadManager: DownloadManager, download: Download) = refresh()
-                override fun onInitialized(downloadManager: DownloadManager) = refresh()
-            })
-            refresh()
-        }
         scope.launch {
-            files.prune()
-            files.entries.collect { publish() }
+            // Opened off the main thread: on it, it held the first screen back by some four frames.
+            withContext(Dispatchers.IO) {
+                AudioStore.open(context)
+                files.entries
+            }
+            publish()
+            manager.addListener(object : DownloadManager.Listener {
+                override fun onDownloadChanged(downloadManager: DownloadManager, download: Download, finalException: Exception?) { asks.trySend(Unit) }
+                override fun onDownloadRemoved(downloadManager: DownloadManager, download: Download) { asks.trySend(Unit) }
+                override fun onInitialized(downloadManager: DownloadManager) { asks.trySend(Unit) }
+            })
+            launch {
+                files.prune()
+                files.entries.collect { publish() }
+            }
+            asks.trySend(Unit)
+            for (ask in asks) {
+                refresh()
+                known.complete(Unit)
+            }
         }
     }
 
+    /** Done once what's kept has been read for the first time, a moment after the app starts. */
+    private val known = CompletableDeferred<Unit>()
+
+    /** What's kept and being kept, waited for if the app has only just started: before that, [entries] has nothing in it. */
+    suspend fun kept(): Map<MediaId, Entry> {
+        known.await()
+        return _entries.value
+    }
+
+    /** Asks for [tracks] to be kept, off the main thread: a long playlist is hundreds of requests to the service. */
     fun keep(tracks: List<Track>) {
-        tracks.filter { it.id !in _entries.value }.forEach { t ->
-            val request = DownloadRequest.Builder(t.id.value, trackUri(t.id)).setCustomCacheKey("track:${t.id.value}").setData(t.toBytes()).build()
-            DownloadService.sendAddDownload(context, KeepService::class.java, request, false)
+        scope.launch {
+            val here = kept()
+            val wanted = tracks.filter { it.id !in here }
+            if (wanted.isEmpty()) return@launch
+            withContext(Dispatchers.IO) {
+                wanted.forEach { t ->
+                    val request = DownloadRequest.Builder(t.id.value, trackUri(t.id)).setCustomCacheKey("track:${t.id.value}").setData(t.toBytes()).build()
+                    DownloadService.sendAddDownload(context, KeepService::class.java, request, false)
+                }
+            }
         }
     }
 
@@ -191,43 +231,62 @@ class Downloads(
         scope.launch { files.forget(id) }
     }
 
-    private fun refresh() {
-        val map = LinkedHashMap<MediaId, Entry>()
-        var busy = false
-        val all = ArrayList<Download>()
-        manager.downloadIndex.getDownloads().use { cursor -> while (cursor.moveToNext()) all += cursor.download }
-        // The last asked for first.
-        all.sortByDescending { it.startTimeMs }
-        run {
-            for (d in all) {
-                val track = trackFromBytes(d.request.data) ?: continue
-                val status = when (d.state) {
-                    Download.STATE_COMPLETED -> Status.Kept
-                    Download.STATE_DOWNLOADING -> Status.Keeping.also { busy = true }
-                    Download.STATE_FAILED -> Status.Failed
-                    Download.STATE_REMOVING -> continue
-                    else -> Status.Queued.also { busy = true }
-                }
-                val progress = if (status == Status.Kept) 1f else (d.percentDownloaded.takeIf { it >= 0f } ?: 0f) / 100f
-                map[track.id] = Entry(track, status, progress)
-            }
-        }
+    /** What the store has now, read off the main thread, then shown. */
+    private suspend fun refresh() {
+        val manager = manager
+        // An index that can't be read just now leaves what's known as it is.
+        val map = withContext(Dispatchers.IO) { runCatching { readIndex(manager) }.getOrNull() } ?: return
         downloading = map
         publish()
         exportWhole()
         // The manager says when a song starts and ends, not how far it's got: while any is under way, look again each second.
+        val busy = map.values.any { it.status == Status.Keeping || it.status == Status.Queued }
         if (busy && ticker?.isActive != true) ticker = scope.launch {
             while (isActive) {
                 delay(1000)
-                val inFlight = manager.currentDownloads
-                if (inFlight.isEmpty()) { refresh(); break }
+                val inFlight = manager.currentDownloads.associateBy { it.request.id }
+                if (inFlight.isEmpty()) { asks.trySend(Unit); break }
                 downloading = downloading.mapValues { (id, e) ->
-                    inFlight.firstOrNull { it.request.id == id.value }?.let { d -> e.copy(status = Status.Keeping, progress = (d.percentDownloaded.takeIf { it >= 0f } ?: 0f) / 100f) } ?: e
+                    val d = inFlight[id.value] ?: return@mapValues e
+                    e.copy(status = statusOf(d) ?: e.status, progress = d.along())
                 }
                 publish()
             }
         }
     }
+
+    /** Songs already read out of the index, with what each was read from. Touched by [readIndex] alone, one at a time. */
+    private val read = HashMap<String, Pair<ByteArray, Track>>()
+
+    private fun readIndex(manager: DownloadManager): Map<MediaId, Entry> {
+        val all = ArrayList<Download>()
+        manager.downloadIndex.getDownloads().use { cursor -> while (cursor.moveToNext()) all += cursor.download }
+        // The last asked for first.
+        all.sortByDescending { it.startTimeMs }
+        read.keys.retainAll(all.mapTo(HashSet()) { it.request.id })
+        val map = LinkedHashMap<MediaId, Entry>()
+        for (d in all) {
+            val status = statusOf(d) ?: continue
+            val data = d.request.data
+            val track = read[d.request.id]?.takeIf { it.first.contentEquals(data) }?.second
+                ?: trackFromBytes(data)?.also { read[d.request.id] = data to it }
+                ?: continue
+            map[track.id] = Entry(track, status, if (status == Status.Kept) 1f else d.along())
+        }
+        return map
+    }
+
+    /** How a song stands; null for one being let go. */
+    private fun statusOf(d: Download): Status? = when (d.state) {
+        Download.STATE_COMPLETED -> Status.Kept
+        Download.STATE_DOWNLOADING -> Status.Keeping
+        Download.STATE_FAILED -> Status.Failed
+        Download.STATE_REMOVING -> null
+        else -> Status.Queued
+    }
+
+    /** How far along it is, 0..1; nothing yet while that isn't known. */
+    private fun Download.along(): Float = (percentDownloaded.takeIf { it >= 0f } ?: 0f) / 100f
 
     /**
      * What the screens see: a song is kept once it's whole on the phone, in the Music folder or still

@@ -9,6 +9,7 @@ import android.graphics.Bitmap
 import android.graphics.BitmapShader
 import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.RadialGradient
 import android.graphics.Rect
@@ -22,22 +23,6 @@ import coil3.request.allowHardware
 import coil3.toBitmap
 import kotlin.math.hypot
 
-/** The size a widget is drawn at, in the picture's pixels. */
-internal class WidgetSize(
-    val wide: Boolean,
-    val widthPx: Int,
-    val heightPx: Int,
-    /** How many pixels a dp is in the picture (the screen's, scaled down with a very large widget). */
-    val dp: Float,
-    val cornerPx: Float,
-) {
-    /** The 4×2's cover is a square as tall as the widget; the words and keys stand in the black beside it. */
-    val coverPx: Int get() = if (wide) heightPx else widthPx
-
-    /** Which layout, at which size: a widget sent at another size is sent whole again. */
-    val key: String get() = "${if (wide) "w" else "s"}${widthPx}x$heightPx"
-}
-
 /**
  * The one picture a widget shows behind its words and keys: the song's cover in its own colour, going out to
  * black in rings round where the keys are, as Now Playing's film goes out round the dial. Drawn once per song
@@ -45,7 +30,8 @@ internal class WidgetSize(
  *
  * The 4×2 has its rings round the right edge, the middle of it (the dial stood on the screen's edge, as on
  * AETHER's TV screen), wide enough that the black takes the whole of the panel where the words go; the 2×2 has
- * them round the middle of its foot, as Now Playing has them round the dial's pivot, gone by the song's name.
+ * them round the middle of its foot, as Now Playing has them round the dial's pivot, gone by the song's name (a
+ * wider one's are drawn out sideways, so the ends of the name are in the black as they are on the 2×2).
  * Each fades along Now Playing's smoothstep, over half the widget's height, dithered so it has no bands.
  */
 internal object WidgetArt {
@@ -60,7 +46,7 @@ internal object WidgetArt {
         val out = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(out)
         canvas.drawColor(Color.BLACK)
-        val place = Rect(0, 0, size.coverPx, if (size.wide) h else h)
+        val place = Rect(0, 0, size.coverPx, h)
         if (cover != null) canvas.fillCentreCropped(cover, place)
         else canvas.drawRect(place, Paint().apply { color = PLACEHOLDER })
         canvas.rings(size)
@@ -79,7 +65,7 @@ internal object WidgetArt {
         val h = size.heightPx.toFloat()
         val (cx, cy, gone) = if (size.wide) {
             // Round the right edge's middle, wide enough to take the panel's corners into the black.
-            Triple(w, h / 2f, hypot(w - h + PANEL_SPARE_DP * size.dp, h / 2f))
+            Triple(w, h / 2f, hypot(w - size.coverPx + PANEL_SPARE_DP * size.dp, h / 2f))
         } else {
             // Round the foot's middle, gone by the top of the name.
             Triple(w / 2f, h, SQUARE_BAND_DP * size.dp)
@@ -96,7 +82,10 @@ internal object WidgetArt {
             colors[i + 1] = Color.argb(((1f - shown) * 255f).toInt().coerceIn(0, 255), 0, 0, 0)
         }
         drawRect(0f, 0f, w, h, Paint().apply {
-            shader = RadialGradient(cx, cy, full, colors, stops, Shader.TileMode.CLAMP)
+            shader = RadialGradient(cx, cy, full, colors, stops, Shader.TileMode.CLAMP).apply {
+                val drawnOut = if (size.wide) 1f else (w / 2f / size.dp - WidgetSize.PANEL_EDGE_DP) / SQUARE_NAME_HALF_DP
+                if (drawnOut > 1f) setLocalMatrix(Matrix().apply { setScale(drawnOut, 1f, cx, cy) })
+            }
             isDither = true
         })
     }
@@ -153,6 +142,9 @@ internal object WidgetArt {
 
     /** The 2×2's black, up from its foot: the name over the keys. Matches @dimen/widget_square_band. */
     private const val SQUARE_BAND_DP = 64f
+
+    /** Half the 2×2's name line (the A059's 164 dp, less its edges): the rings are drawn out to cover a longer one. */
+    private const val SQUARE_NAME_HALF_DP = 70f
 
     /** The rings' fade, from none of the cover to all of it, as a share of the widget's height. */
     private const val FADE = 0.5f

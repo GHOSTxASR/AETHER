@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.offset
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -17,6 +18,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
@@ -24,6 +26,7 @@ import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.geometry.lerp
+import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.Outline
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.TransformOrigin
@@ -49,6 +52,7 @@ import app.aether.ui.onboarding.Onboarding
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.math.max
+import kotlin.math.min
 import kotlin.math.roundToInt
 import app.aether.core.designsystem.glass.GlassQuality
 import app.aether.core.designsystem.glass.LocalGlassQuality
@@ -70,6 +74,7 @@ import app.aether.core.designsystem.component.FolderFile
 import app.aether.core.designsystem.glass.GlassHost
 import app.aether.core.designsystem.glass.liquidGlass
 import app.aether.core.designsystem.theme.Corners
+import app.aether.core.designsystem.motion.Becoming
 import app.aether.core.designsystem.theme.FluidSpring
 import android.os.Build
 import androidx.compose.ui.graphics.BlurEffect
@@ -77,6 +82,9 @@ import androidx.compose.ui.graphics.TileMode
 import androidx.compose.ui.graphics.lerp
 
 private enum class Stage { Boot, Welcome, App }
+
+/** The rooms' way into focus, as a rehearsal takes it: steps close enough to meet every size of blur on it. */
+private val Focusing = floatArrayOf(1f, 0.84f, 0.7f, 0.58f, 0.48f, 0.4f, 0.33f, 0.27f, 0.22f, 0.17f, 0.13f, 0.1f, 0.07f, 0.045f, 0.025f, 0.01f)
 
 /**
  * What the opening hands on, and where to: the corner capsule's place on screen (the boot film rolls
@@ -102,10 +110,14 @@ class Arrival {
 val LocalArrival = staticCompositionLocalOf { Arrival() }
 
 /**
- * The whole app: the boot film on a cold start, the welcome the first time, then the rooms. The
- * rooms sit underneath once the welcome is done, so Home is already loading while the film plays.
- * The film doesn't just fade: once you've been in, it rolls up into the corner capsule over the
- * rooms; the first time, its wordmark rises to become the welcome's.
+ * The whole app: the boot film on a cold start, the welcome the first time, then the rooms.
+ *
+ * The film has the phone to itself while it moves. (The rooms used to be made and drawn under it from
+ * its first frame, all of them out of sight: it opened at a dozen frames a second and never came to the
+ * screen's own pace.) Home's page is asked for meanwhile, and the rooms are made under the film once its
+ * wordmark stands still; when they're ready the film gives way. It doesn't just fade: once you've been
+ * in, it rolls up into the corner capsule over the rooms; the first time, its wordmark rises to become
+ * the welcome's.
  */
 @Composable
 fun AetherRoot(container: Container, playBoot: Boolean, systemReducesMotion: Boolean, previewWelcome: Boolean = false) {
@@ -121,6 +133,19 @@ fun AetherRoot(container: Container, playBoot: Boolean, systemReducesMotion: Boo
     val welcomed = container.settings.onboarded.value && !previewWelcome
     var stage by remember { mutableStateOf(if (playBoot) Stage.Boot else if (welcomed) Stage.App else Stage.Welcome) }
     var filmShown by remember { mutableStateOf(playBoot) }
+    // The film's wordmark stands: from here on what's made under it can't be seen being made.
+    var filmStill by remember { mutableStateOf(!playBoot) }
+    // The rooms come into focus as the capsule lands, and each few pixels of a blur are a program of their own
+    // that the phone's graphics must load the first time (up to 12 ms apiece, on the way to the corner). So they
+    // come into focus once beforehand, a step a frame, out of sight behind the film.
+    var rehearsed by remember { mutableStateOf(!playBoot || reduce) }
+    var focus by remember { mutableFloatStateOf(1f) }
+    LaunchedEffect(filmStill) {
+        if (!filmStill || rehearsed) return@LaunchedEffect
+        for (step in Focusing) { focus = step; withFrameNanos { } }
+        focus = 1f
+        rehearsed = true
+    }
     var rising by remember { mutableStateOf(false) }
     var finished by remember { mutableStateOf(false) }
     val film = remember { Animatable(1f) }
@@ -169,13 +194,14 @@ fun AetherRoot(container: Container, playBoot: Boolean, systemReducesMotion: Boo
         // No black of its own: the window is already black (the theme), and a second coat was a whole
         // screen painted again on every frame for nothing.
         Box(Modifier.fillMaxSize()) {
-            if (onboarded) {
+            if (onboarded && filmStill) {
                 val blurPx = with(LocalDensity.current) { 22.dp.toPx() }
                 Box(
                     Modifier.fillMaxSize().graphicsLayer {
                         // While the film becomes the pill in the middle of the screen, the rooms around
-                        // it are out of focus; they come into focus as the pill lands in its corner.
-                        val v = if (filmShown && !reduce) veil(roll.value) else 0f
+                        // it are out of focus; they come into focus as the pill lands in its corner. (Out
+                        // of focus already under the film, so that the blur is ready when it gives way.)
+                        val v = if (filmShown && !reduce) min(focus, veil(roll.value)) else 0f
                         renderEffect = if (v > 0.002f && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) BlurEffect(blurPx * v, blurPx * v, TileMode.Clamp) else null
                     },
                 ) { Shell() }
@@ -193,12 +219,16 @@ fun AetherRoot(container: Container, playBoot: Boolean, systemReducesMotion: Boo
                     modifier = Modifier.graphicsLayer { alpha = welcome.value },
                 )
             }
-            // While the film plays, the things a first touch will need are drawn once out of sight: their
-            // code and their GPU shaders are ready before the rooms are, so nothing hitches the first time.
-            if (filmShown && stage != Stage.Welcome) Warmup()
+            // While the film's last frame stands, the things a first touch will need are drawn once out of
+            // sight: their code and their GPU shaders are ready before they're wanted.
+            if (filmShown && filmStill && stage != Stage.Welcome) Warmup()
             if (filmShown) {
-                Morph({ roll.value }, corner = { arrival.corner }, modifier = Modifier.graphicsLayer { alpha = film.value }) {
-                    LiquidLensBoot(onFinished = ::filmEnded)
+                Morph({ roll.value }, corner = { arrival.corner }, warming = { filmStill && !finished }, modifier = Modifier.graphicsLayer { alpha = film.value }) {
+                    LiquidLensBoot(
+                        onStill = { filmStill = true },
+                        ready = { !welcomed || rehearsed && arrival.corner.width > 0f },
+                        onFinished = ::filmEnded,
+                    )
                 }
             }
             if (rising) RisingWordmark(rise, arrival.masthead)
@@ -207,14 +237,17 @@ fun AetherRoot(container: Container, playBoot: Boolean, systemReducesMotion: Boo
 }
 
 /**
- * The film becoming the corner capsule, in two movements. First the screen draws in around the
- * wordmark, as the Dynamic Island takes something in, until the film is a capsule of black holding
- * AETHER with the rooms showing all round it. Then the capsule travels to the corner, narrowing to
- * the capsule's size and settling with a little give; on the way AETHER gives way to the cross of
- * light and the day, and the black to glass, until it is the capsule, which takes over.
+ * The film becoming the corner capsule. The screen draws in around the wordmark, as the Dynamic Island
+ * takes something in, and the wordmark draws in with it, until the film is a pill of black holding
+ * AETHER whole with the rooms showing all round it. Before it has quite stopped it sets off for the
+ * corner, up and over in a curve, narrowing to the capsule's size; on the way AETHER gives way to the
+ * cross of light and the day, and the black to glass, until it is the capsule, which takes over.
+ *
+ * While [warming], before it begins, the capsule is drawn where nobody sees it (its body behind the
+ * film, its face at next to nothing), so that the phone has its shaders when it's wanted.
  */
 @Composable
-private fun Morph(t: () -> Float, corner: () -> Rect, modifier: Modifier = Modifier, film: @Composable () -> Unit) {
+private fun Morph(t: () -> Float, corner: () -> Rect, warming: () -> Boolean, modifier: Modifier = Modifier, film: @Composable () -> Unit) {
     val density = LocalDensity.current
     BoxWithConstraints(modifier.fillMaxSize()) {
         val w = constraints.maxWidth.toFloat()
@@ -223,16 +256,17 @@ private fun Morph(t: () -> Float, corner: () -> Rect, modifier: Modifier = Modif
         // The capsule's body, under the film: it shows as the film thins away.
         Box(
             Modifier.fillMaxSize().drawBehind {
-                val k = t()
-                if (k <= Split) return@drawBehind
+                val k = if (warming()) SetsOff + 0.2f else t()
+                if (k <= SetsOff) return@drawBehind
                 val win = path.window(k, corner())
-                val body = ((k - Split) / 0.2f).coerceIn(0f, 1f) * path.leaving(k)
-                val shape = RoundRect(win, CornerRadius(win.height / 2f))
-                val outline = Path().apply { addRoundRect(shape) }
+                val up = flown(k, Up)
+                val body = path.leaving(k)
+                val rim = body * Becoming.ramp(up, 0f, 0.4f)
+                val outline = Path().apply { addRoundRect(RoundRect(win, CornerRadius(path.radius(k, win)))) }
                 // Black as it leaves the middle; half way to the corner it greys toward the capsule's glass.
-                val fill = lerp(Color.Black.copy(alpha = 0.9f), CapsuleGrey, greying(k))
+                val fill = lerp(Color.Black, CapsuleGrey, Becoming.ramp(up, 0.35f, 0.85f))
                 drawPath(outline, fill.copy(alpha = fill.alpha * body))
-                drawPath(outline, Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.38f * body), Color.White.copy(alpha = 0.06f * body)), startY = win.top, endY = win.bottom), style = Stroke(1.dp.toPx()))
+                drawPath(outline, Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.38f * rim), Color.White.copy(alpha = 0.06f * rim)), startY = win.top, endY = win.bottom), style = Stroke(1.dp.toPx()))
             },
         )
         // The film, drawn in to the capsule and then carried with it.
@@ -241,11 +275,14 @@ private fun Morph(t: () -> Float, corner: () -> Rect, modifier: Modifier = Modif
                 .fillMaxSize()
                 .graphicsLayer {
                     val k = t()
-                    if (k <= 0f) return@graphicsLayer
+                    val early = k <= 0f && warming()
+                    if (k <= 0f && !early) return@graphicsLayer
                     val win = path.window(k, corner())
                     shape = Window(win, path.radius(k, win))
                     clip = true
-                    alpha = 1f - ((k - Split - 0.03f) / 0.22f).coerceIn(0f, 1f)
+                    // The film is one picture by now: it fades by itself, with no second screenful made for it.
+                    compositingStrategy = CompositingStrategy.ModulateAlpha
+                    alpha = if (early) 1f - Unseen else 1f - Becoming.ramp(flown(k, Up), 0.15f, 0.65f)
                 },
         ) {
             Box(
@@ -253,14 +290,15 @@ private fun Morph(t: () -> Float, corner: () -> Rect, modifier: Modifier = Modif
                     .fillMaxSize()
                     .graphicsLayer {
                         val k = t()
-                        if (k <= Split) return@graphicsLayer
-                        val win = path.window(k, corner())
-                        val s = win.height / path.capsule.height
+                        if (k <= 0f) return@graphicsLayer
+                        val s = path.wordmark(k, corner())
                         scaleX = s
                         scaleY = s
-                        transformOrigin = TransformOrigin(path.capsule.center.x / size.width, path.capsule.center.y / size.height)
-                        translationX = win.center.x - path.capsule.center.x
-                        translationY = win.center.y - path.capsule.center.y
+                        val home = path.capsule.center
+                        transformOrigin = TransformOrigin(home.x / size.width, home.y / size.height)
+                        val at = path.centre(home, k, corner())
+                        translationX = at.x - home.x
+                        translationY = at.y - home.y
                     },
             ) { film() }
         }
@@ -272,25 +310,44 @@ private fun Morph(t: () -> Float, corner: () -> Rect, modifier: Modifier = Modif
                     .offset { IntOffset(target.left.roundToInt(), target.top.roundToInt()) }
                     .graphicsLayer {
                         val k = t()
-                        if (k <= Split) { alpha = 0f; return@graphicsLayer }
+                        if (k <= SetsOff) { alpha = if (warming()) Unseen else 0f; return@graphicsLayer }
                         val win = path.window(k, corner())
                         val s = win.height / target.height
                         scaleX = s
                         scaleY = s
                         translationX = win.center.x - target.center.x
                         translationY = win.center.y - target.center.y
-                        alpha = ((k - Split - 0.08f) / 0.25f).coerceIn(0f, 1f) * path.leaving(k)
+                        // Once AETHER has as good as gone: two lines of type never show through each other.
+                        alpha = Becoming.ramp(flown(k, Up), 0.6f, 0.97f) * path.leaving(k)
                     },
             )
         }
     }
 }
 
-/** Where the first movement ends and the second begins, as a fraction of the whole. */
-private const val Split = 0.42f
+/** Drawn, but at one part in 256: less than the eye finds on black. */
+private const val Unseen = 0.004f
+
+/** How long the film's whole roll takes. */
+private const val RollMs = 1080
+
+/** Where the screen has drawn in to its pill, as a fraction of the whole. */
+private const val DrawnIn = 480f / RollMs
 
 /**
- * The morph's geometry. The capsule the screen draws in to sits round the film's wordmark: the
+ * Where the pill sets off for its corner: before it has quite drawn in. (It used to draw in, stop, stand
+ * for an eighth of a second and then go, and the stop read as a stall.)
+ */
+private const val SetsOff = 290f / RollMs
+
+/** AETHER in its pill, against the size the film leaves it at. */
+private const val InItsPill = 0.62f
+
+/** How tall the wordmark's ink is against its width. */
+private const val InkTall = 0.335f
+
+/**
+ * The morph's geometry. The pill the screen draws in to sits round the film's wordmark, whole: the
  * film's world is two units tall at least, widened to fit 0.82 either side of centre, and its
  * wordmark's ink fills 1.09 units of it.
  */
@@ -303,53 +360,61 @@ private class MorphPath(private val w: Float, private val h: Float, private val 
         val unit = h / (2f * half)
         val cx = w / 2f
         val cy = h / 2f * (1f - 0.01f / half)
-        val cw = 1.09f * unit + with(density) { 56.dp.toPx() }
-        val ch = with(density) { 76.dp.toPx() }
+        val ink = 1.09f * unit * InItsPill
+        val cw = ink + with(density) { 52.dp.toPx() }
+        val ch = ink * InkTall + with(density) { 28.dp.toPx() }
         capsule = Rect(cx - cw / 2f, cy - ch / 2f, cx + cw / 2f, cy + ch / 2f)
     }
 
-    fun window(t: Float, corner: Rect): Rect {
-        if (t <= Split) return lerp(Rect(0f, 0f, w, h), capsule, Motion.Glide.transform((t / Split).coerceIn(0f, 1f)))
-        return lerp(capsule, landing(corner, density), land(t))
+    private fun drawn(t: Float) = Motion.Glide.transform((t / DrawnIn).coerceIn(0f, 1f))
+
+    /** Where something centred on [from] in the middle of the screen is at [t], on its way to the [corner]. */
+    fun centre(from: Offset, t: Float, corner: Rect): Offset {
+        val to = landing(corner, density).center
+        return Offset(lerp(from.x, to.x, flown(t, Across)), lerp(from.y, to.y, flown(t, Up)))
     }
 
-    fun radius(t: Float, win: Rect): Float =
-        if (t <= Split) lerp(screenRadius, capsule.height / 2f, Motion.Glide.transform((t / Split).coerceIn(0f, 1f))) else win.height / 2f
+    fun window(t: Float, corner: Rect): Rect {
+        val at = lerp(Rect(0f, 0f, w, h), capsule, drawn(t))
+        if (t <= SetsOff) return at
+        val to = landing(corner, density)
+        val up = flown(t, Up)
+        val half = Offset(lerp(at.width, to.width, up) / 2f, lerp(at.height, to.height, up) / 2f)
+        val c = centre(at.center, t, corner)
+        return Rect(c.x - half.x, c.y - half.y, c.x + half.x, c.y + half.y)
+    }
+
+    /** The screen's own corners as it begins (from square, so nothing shows at them before it does), then a pill's. */
+    fun radius(t: Float, win: Rect): Float {
+        val corners = screenRadius * (t / 0.03f).coerceIn(0.03f, 1f)
+        return min(lerp(corners, capsule.height / 2f, drawn(t)), win.height / 2f)
+    }
+
+    /** The wordmark's size at [t], against the film's: drawn in with the screen, then carried in its pill. */
+    fun wordmark(t: Float, corner: Rect): Float =
+        lerp(1f, InItsPill, drawn(t)) * lerp(1f, landing(corner, density).height / capsule.height, flown(t, Up))
 
     /** The body and face give way to the real capsule at the very end. */
     fun leaving(t: Float): Float = 1f - ((t - 0.92f) / 0.08f).coerceIn(0f, 1f)
-
 }
-
-/** How long the film's whole roll takes, and so its second movement. */
-private const val RollMs = 1250
 
 /**
- * The second movement's progress at [t]: a critically damped spring (Apple's, response 0.42 s),
- * so the pill comes to its corner and stops exactly there. It never passes the capsule and comes
- * back: the old ease did, and the pill rose above its place at the very end and snapped down.
+ * How far the pill has flown at [t], on one of its two springs: critically damped (Apple's), so that it
+ * comes to its corner and stops exactly there. It never passes the capsule and comes back: the old
+ * ease did, and the pill rose above its place at the very end and snapped down.
  */
-private fun land(t: Float): Float {
-    val x = ((t - Split) / (1f - Split)).coerceIn(0f, 1f)
-    if (x >= 1f) return 1f
-    val seconds = x * (1f - Split) * RollMs / 1000f
-    return (1f + Landing.solve(-1f, 0f, seconds).first).coerceIn(0f, 1f)
+private fun flown(t: Float, spring: FluidSpring): Float {
+    if (t <= SetsOff) return 0f
+    if (t >= 1f) return 1f
+    return (1f + spring.solve(-1f, 0f, (t - SetsOff) * RollMs / 1000f).first).coerceIn(0f, 1f)
 }
 
-private val Landing = FluidSpring(0.42f, 1f)
+/** Up sooner than across: a curve, as a thing moved by hand takes, where one spring for both drew a ruled line. */
+private val Up = FluidSpring(0.42f, 1f)
+private val Across = FluidSpring(0.5f, 1f)
 
-/** How out of focus the rooms are: rising as the film draws in, clearing as the pill lands. */
-private fun veil(t: Float): Float = when {
-    t <= 0f -> 0f
-    t <= Split -> Motion.Glide.transform((t / Split).coerceIn(0f, 1f))
-    else -> 1f - land(t)
-}
-
-/** From black to the capsule's grey, beginning half way to the corner. */
-private fun greying(t: Float): Float {
-    val l = land(t)
-    return ((l - 0.35f) / 0.5f).coerceIn(0f, 1f).let { it * it * (3f - 2f * it) }
-}
+/** How out of focus the rooms are: quite, while the film draws in, clearing as the pill lands. */
+private fun veil(t: Float): Float = 1f - flown(t, Up)
 
 /** The corner capsule's glass, as the pill arrives at it: its grey tint over the page. */
 private val CapsuleGrey = Color(0xFF3A3A3A).copy(alpha = 0.62f)
@@ -401,7 +466,7 @@ private fun RisingWordmark(rise: Animatable<Float, *>, target: Rect) {
 private fun Warmup() {
     val context = LocalContext.current
     val art = remember { Artwork.single("android.resource://${context.packageName}/${R.drawable.art_statue}", 493, 740) }
-    GlassHost(Modifier.size(160.dp).graphicsLayer { alpha = 0.004f }, content = {
+    GlassHost(Modifier.size(160.dp).graphicsLayer { alpha = Unseen }, content = {
         TreatedArtwork(art, ArtTreatment.Halftone(), Modifier.fillMaxSize(), sizeHintPx = 200)
     }, overlay = {
         FolderCard("", null, art, listOf(FolderFile("", art)), onOpen = {}, width = 120.dp, opened = true)

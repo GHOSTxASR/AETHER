@@ -1,0 +1,97 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1600" height="2200" viewBox="0 0 1600 2200">
+  <defs>
+    <style>
+      @font-face { font-family: Pinyon; src: url('fonts/pinyon-script.woff2'); }
+      @font-face { font-family: Garamond; src: url('fonts/eb-garamond.woff2'); }
+      @font-face { font-family: Montserrat; src: url('fonts/montserrat.woff2'); }
+      .caps { font-family: Montserrat, Arial, sans-serif; letter-spacing: .18em; text-transform: uppercase; }
+      .serif { font-family: Garamond, Georgia, serif; }
+      .script { font-family: Pinyon, cursive; }
+      .muted { fill: #888; }
+      .line { stroke: #292929; stroke-width: 2; }
+      .hair { stroke: #1b1b1b; stroke-width: 1; }
+    </style>
+    <radialGradient id="halo" cx="50%" cy="0%" r="72%">
+      <stop offset="0" stop-color="#262626" stop-opacity=".72"/>
+      <stop offset=".48" stop-color="#101010" stop-opacity=".25"/>
+      <stop offset="1" stop-color="#000" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="cover" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#d9d2c6"/>
+      <stop offset=".44" stop-color="#877e72"/>
+      <stop offset="1" stop-color="#201f1c"/>
+    </linearGradient>
+    <clipPath id="coverClip"><rect x="1110" y="165" width="310" height="390" rx="7"/></clipPath>
+  </defs>
+
+  <rect width="1600" height="2200" fill="#000"/>
+  <rect width="1600" height="950" fill="url(#halo)"/>
+
+  <text x="105" y="125" class="caps" fill="#8d8d8d" font-size="22">AETHER / CHANGELOG</text>
+  <text x="105" y="280" class="script" fill="#f4f4f2" font-size="165">Aether</text>
+  <text x="108" y="382" class="caps" fill="#f4f4f2" font-size="42">Edition III</text>
+  <text x="110" y="445" class="serif" fill="#999" font-size="33">Version 3.0.0 · 20 November 2026</text>
+  <text x="110" y="540" class="serif" fill="#d8d8d5" font-size="47">A quieter player, with more room for the music.</text>
+
+  <rect x="1110" y="165" width="310" height="390" rx="7" fill="url(#cover)"/>
+  <g clip-path="url(#coverClip)" fill="none" stroke="#f1eee6" opacity=".72">
+    <path d="M1065 510 C1180 335 1260 375 1495 120" stroke-width="19"/>
+    <path d="M1050 570 C1200 365 1310 420 1510 195" stroke-width="3"/>
+    <path d="M1195 165 C1255 285 1295 400 1420 570" stroke-width="5"/>
+  </g>
+  <text x="1140" y="505" class="caps" fill="#fff" font-size="16">AETHER / 03</text>
+
+  <line x1="105" y1="650" x2="1495" y2="650" class="line"/>
+  <text x="105" y="720" class="caps" fill="#777" font-size="19">WHAT'S NEW</text>
+
+  <g transform="translate(105 790)">
+    <text class="caps" fill="#f1f1ef" font-size="22">01 / PLAY ANYWHERE</text>
+    <text y="60" class="serif" fill="#f1f1ef" font-size="47">Play on a TV</text>
+    <text y="113" class="serif" fill="#a6a6a3" font-size="25">Google Cast discovery, phone-served audio,</text>
+    <text y="148" class="serif" fill="#a6a6a3" font-size="25">queue ownership, volume handoff, and a return</text>
+    <text y="183" class="serif" fill="#a6a6a3" font-size="25">to the phone from the TV's current position.</text>
+  </g>
+  <g transform="translate(815 790)">
+    <text class="caps" fill="#f1f1ef" font-size="22">02 / THE MIX</text>
+    <text y="60" class="serif" fill="#f1f1ef" font-size="47">Automix</text>
+    <text y="113" class="serif" fill="#a6a6a3" font-size="25">Songs measured on the phone and mixed like</text>
+    <text y="148" class="serif" fill="#a6a6a3" font-size="25">a DJ would: on the bar, through the bass,</text>
+    <text y="183" class="serif" fill="#a6a6a3" font-size="25">with a considered fallback when they cannot mix.</text>
+  </g>
+
+  <line x1="105" y1="1040" x2="1495" y2="1040" class="hair"/>
+
+  <g transform="translate(105 1130)">
+    <text class="caps" fill="#f1f1ef" font-size="22">03 / YOUR LIBRARY</text>
+    <text y="60" class="serif" fill="#f1f1ef" font-size="47">Playlists in and out</text>
+    <text y="113" class="serif" fill="#a6a6a3" font-size="25">Import from AETHER, M3U, CSV, Spotify exports,</text>
+    <text y="148" class="serif" fill="#a6a6a3" font-size="25">public Spotify or Apple Music links. Export as</text>
+    <text y="183" class="serif" fill="#a6a6a3" font-size="25">AETHER, M3U8 or CSV without duplicating songs.</text>
+  </g>
+  <g transform="translate(815 1130)">
+    <text class="caps" fill="#f1f1ef" font-size="22">04 / THE QUIET HOUR</text>
+    <text y="60" class="serif" fill="#f1f1ef" font-size="47">Sleep timer</text>
+    <text y="113" class="serif" fill="#a6a6a3" font-size="25">After this song, a preset, or any duration</text>
+    <text y="148" class="serif" fill="#a6a6a3" font-size="25">up to twelve hours. Crossfade and Automix</text>
+    <text y="183" class="serif" fill="#a6a6a3" font-size="25">fade out rather than running into the next track.</text>
+  </g>
+
+  <line x1="105" y1="1380" x2="1495" y2="1380" class="line"/>
+  <text x="105" y="1450" class="caps" fill="#777" font-size="19">THE FEEL OF IT</text>
+  <text x="105" y="1535" class="serif" fill="#f1f1ef" font-size="54">The pill becomes the player.</text>
+  <text x="105" y="1593" class="serif" fill="#a6a6a3" font-size="28">Dynamic-Island physics, live folder targets, interruptible springs,</text>
+  <text x="105" y="1632" class="serif" fill="#a6a6a3" font-size="28">lighter page motion, and lyrics that follow the song instead of fighting it.</text>
+
+  <g transform="translate(105 1740)">
+    <text class="caps" fill="#777" font-size="19">ALSO</text>
+    <text y="55" class="serif" fill="#c9c9c5" font-size="28">Community looping covers · explicit marks · better album song matching</text>
+    <text y="96" class="serif" fill="#c9c9c5" font-size="28">search lengths · safer lyrics matching · queue autoplay · smoother scrolling</text>
+    <text y="137" class="serif" fill="#c9c9c5" font-size="28">and a player that no longer mixes a song into itself when it loops.</text>
+  </g>
+
+  <line x1="105" y1="1980" x2="1495" y2="1980" class="line"/>
+  <text x="105" y="2050" class="caps" fill="#888" font-size="18">FULL NOTES</text>
+  <text x="105" y="2095" class="serif" fill="#f1f1ef" font-size="28">github.com/GHOSTxASR/AETHER/releases/tag/v3.0.0</text>
+  <text x="1495" y="2050" text-anchor="end" class="caps" fill="#888" font-size="18">BLACK / WHITE / SOUND</text>
+  <text x="1495" y="2095" text-anchor="end" class="serif" fill="#777" font-size="24">AETHER 3.0</text>
+</svg>

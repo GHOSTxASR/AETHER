@@ -16,10 +16,18 @@ import androidx.compose.runtime.neverEqualPolicy
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Outline
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.PathFillType
+import androidx.compose.ui.graphics.addOutline
 import androidx.compose.ui.graphics.GraphicsLayerScope
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.drawscope.ContentDrawScope
 import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.layer.GraphicsLayer
@@ -48,6 +56,7 @@ import app.aether.core.designsystem.glass.backdrop.shadow.InnerShadow
 import app.aether.core.designsystem.glass.backdrop.shadow.InnerShadowElement
 import app.aether.core.designsystem.glass.backdrop.shadow.Shadow
 import app.aether.core.designsystem.glass.backdrop.shadow.ShadowElement
+import app.aether.core.designsystem.theme.Corners
 
 private val DefaultHighlight = { Highlight.Default }
 private val DefaultShadow = { Shadow.Default }
@@ -287,7 +296,7 @@ private class DrawBackdropNode(
     private var graphicsLayer: GraphicsLayer? = null
 
     private val layoutLayerBlock: GraphicsLayerScope.() -> Unit = {
-        clip = true
+        clip = shapeProvider.innerShape !== Corners.Pill
         shape = shapeProvider.shape
         compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.Offscreen
     }
@@ -380,16 +389,38 @@ private class DrawBackdropNode(
         }
     }
 
+    // AETHER: a continuous capsule clipped by Android's layer outline caused a new
+    // full-width mask upload on every frame on the A059. Cut the same corners out
+    // of the isolated layer after its contents, before the highlight is drawn.
+    // The uncut export is separate: the travelling lens still samples it as before.
+    private var cutout: Path? = null
+    private var cutoutOutline: Outline? = null
+
     override fun ContentDrawScope.draw() {
         if (effectScope.update(this, backdropScale)) {
             updateEffects()
         }
 
         onDrawBehind?.invoke(this)
-        drawBackdropLayer()
+        // AETHER: a clamped blur has no end, so with no layer round it Android worked it out for the
+        // whole screen. Held to these bounds it's as large as what's seen of it.
+        if (clipContent) drawBackdropLayer() else clipRect { drawBackdropLayer() }
         onDrawSurface?.invoke(this)
         drawContent()
         onDrawFront?.invoke(this)
+
+        if (clipContent && shapeProvider.innerShape === Corners.Pill) {
+            val outline = shapeProvider.shape.createOutline(size, layoutDirection, this)
+            if (outline !== cutoutOutline) {
+                cutout = Path().apply {
+                    fillType = PathFillType.EvenOdd
+                    addRect(Rect(Offset.Zero, size))
+                    addOutline(outline)
+                }
+                cutoutOutline = outline
+            }
+            drawPath(cutout!!, Color.Black, blendMode = BlendMode.DstOut)
+        }
 
         exportedBackdrop?.graphicsLayer?.let { layer ->
             recordLayer(this@DrawBackdropNode, layer) {

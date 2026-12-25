@@ -138,6 +138,7 @@ internal object Shaders {
         uniform float smear;
         uniform float leftOn;
         uniform float rightOn;
+        uniform float centre;
 
         half4 main(float2 p) {
             float w = size.x;
@@ -149,8 +150,7 @@ internal object Shaders {
             float k = t * t * (3.0 - 2.0 * t);
             float inner = dir > 0.0 ? edge : w - edge;
             float2 q = float2(mix(p.x, inner, k * pull), 0.0);
-            float cy = size.y * 0.5;
-            q.y = cy + (p.y - cy) / (1.0 + lift * k);
+            q.y = centre + (p.y - centre) / (1.0 + lift * k);
             float ca = chroma * k * dir;
             float bl = smear * k;
             half4 acc = half4(0.0);

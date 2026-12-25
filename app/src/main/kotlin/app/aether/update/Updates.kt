@@ -79,7 +79,8 @@ internal class PrefsUpdateStore(context: Context) : UpdateStore {
  *
  * Installing: the release's APK is downloaded into the app's cache, checked against the SHA-256 GitHub
  * gives for it, then checked to be this app, newer, and signed by the same key, and only then handed
- * to Android's installer, which asks the listener to confirm. Nothing about the listener is sent.
+ * to Android's installer, which asks the listener to confirm. With it goes the list of what to compile
+ * ([InstallProfile]), so the new version is quick from its first start. Nothing about the listener is sent.
  */
 class UpdateCenter internal constructor(
     private val net: UpdateNet,
@@ -224,8 +225,11 @@ class UpdateCenter internal constructor(
         }
     }
 
-    /** Checked, then to Android's installer (or first, to Android's page that allows it). */
-    private fun handOver(release: Release, file: File) {
+    /**
+     * Checked, then to Android's installer (or first, to Android's page that allows it). [compiled]: with
+     * the list of what to compile, which an update is better for and must never fail for.
+     */
+    private fun handOver(release: Release, file: File, compiled: Boolean = true) {
         when (installer.inspect(file)) {
             ApkCheck.UPDATE -> Unit
             ApkCheck.OTHER_APP -> return fail(release, UpdateProblem.OTHER_APP)
@@ -235,7 +239,7 @@ class UpdateCenter internal constructor(
                 return fail(release, UpdateProblem.CORRUPT)
             }
         }
-        pending = release to file
+        pending = Pending(release, file, compiled)
         if (!installer.allowed()) {
             _state.value = UpdateState.NeedsPermission(release)
             _shown.value = true
@@ -244,32 +248,40 @@ class UpdateCenter internal constructor(
         _state.value = UpdateState.Installing(release)
         _shown.value = true
         try {
-            installer.install(file)
+            installer.install(file, compiled)
         } catch (e: Exception) {
             fail(release, UpdateProblem.INSTALL)
         }
     }
 
-    private var pending: Pair<Release, File>? = null
+    private class Pending(val release: Release, val file: File, val compiled: Boolean)
+
+    private var pending: Pending? = null
 
     /** AETHER is back in front: if the listener has just allowed installs, carry on. */
     fun resumed() {
-        val (release, file) = pending ?: return
+        val waiting = pending ?: return
         if (_state.value is UpdateState.NeedsPermission && installer.allowed()) {
-            job = scope.launch { handOver(release, file) }
+            job = scope.launch { handOver(waiting.release, waiting.file, waiting.compiled) }
         }
     }
 
     /** What Android's installer said. Done means Android is replacing AETHER. */
     internal fun installFinished(outcome: InstallOutcome, detail: String?) {
-        val release = (_state.value as? UpdateState.Installing)?.release ?: pending?.first
+        val release = (_state.value as? UpdateState.Installing)?.release ?: pending?.release
+        val handed = pending
+        // The app was checked before it went: what's wrong is the list that went with it. Once more, without.
+        if (outcome == InstallOutcome.UNFIT && handed?.compiled == true) {
+            job = scope.launch { handOver(handed.release, handed.file, compiled = false) }
+            return
+        }
         when (outcome) {
             InstallOutcome.DONE -> {
                 _state.value = UpdateState.Idle
                 _shown.value = false
             }
             InstallOutcome.CANCELLED -> release?.let { offer(it) }
-            InstallOutcome.FAILED -> fail(release, UpdateProblem.INSTALL, detail)
+            InstallOutcome.UNFIT, InstallOutcome.FAILED -> fail(release, UpdateProblem.INSTALL, detail)
         }
     }
 

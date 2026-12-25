@@ -1,7 +1,6 @@
 package app.aether.ui.player
 
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -11,13 +10,11 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
@@ -40,6 +37,8 @@ import app.aether.core.model.PlaybackStatus
 import app.aether.ui.LocalActions
 import app.aether.core.designsystem.motion.anchor
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import app.aether.core.designsystem.component.CaptionName
+import app.aether.core.designsystem.component.MarkedLine
 
 /**
  * The song that's playing, wherever you are: a capsule of glass above the rooms. Tap or lift it to
@@ -63,21 +62,22 @@ fun MiniPlayer(state: PlaybackState, onOpen: () -> Unit, modifier: Modifier = Mo
                     .anchor(actions.anchors, PillKey)
                     .semantics { contentDescription = "Now playing: ${track.title}, ${track.artistLine}. Open" }
                     .liquidGlass(Corners.Pill, GlassWeight.Control, liquid)
-                    .liquidTouch(liquid, LocalReduceMotion.current, childrenFirst = true) { onOpen() }
-                    .pointerInput(Unit) { detectVerticalDragGestures { _, dy -> if (dy < -12) onOpen() } },
+                    // The dock owns the continuous drag and its release velocity.
+                    .liquidTouch(liquid, LocalReduceMotion.current, childrenFirst = true) { onOpen() },
             ),
     ) {
         Row(Modifier.fillMaxWidth().padding(start = 10.dp, end = 4.dp).align(Alignment.Center), verticalAlignment = Alignment.CenterVertically) {
             if (face) Spacer(Modifier.size(44.dp))
-            else TreatedArtwork(track.artwork, ArtTreatment.Original, Modifier.size(44.dp).anchor(actions.anchors, PillArtKey).clip(Corners.Pill), sizeHintPx = 160)
+            else TreatedArtwork(track.artwork, ArtTreatment.Original, Modifier.size(44.dp).anchor(actions.anchors, PillArtKey).clip(Corners.Pill), sizeHintPx = 160, blank = true)
             Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f)) {
-                app.aether.core.designsystem.component.MarkedLine(track.title, track.explicit, Type.TitleSmall)
-                Txt(if (state.status == PlaybackStatus.ERROR) state.error ?: "" else track.artistLine, Type.Meta, color = Ink.Grey, maxLines = 1)
+                CaptionName(track.title)
+                if (state.status == PlaybackStatus.ERROR) Txt(state.error ?: "", Type.Meta, color = Ink.Grey, maxLines = 1)
+                else MarkedLine(track.artistLine, track.explicit, Type.Meta, color = Ink.Grey)
             }
             IconAction(
-                if (state.isPlaying || state.status == PlaybackStatus.BUFFERING || state.status == PlaybackStatus.LOADING) Glyph.Pause else Glyph.Play,
-                if (state.isPlaying) "Pause" else "Play",
+                if (state.pausable) Glyph.Pause else Glyph.Play,
+                if (state.pausable) "Pause" else "Play",
                 { if (!face) { haptics.strong(); actions.playback.toggle() } },
             )
             IconAction(Glyph.Next, "Next", { if (!face) { haptics.strong(); actions.playback.next() } })

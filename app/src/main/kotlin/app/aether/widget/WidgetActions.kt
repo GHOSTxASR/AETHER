@@ -47,16 +47,21 @@ class WidgetActions : BroadcastReceiver() {
         }
         future.addListener(
             {
-                runCatching { future.get() }.getOrNull()?.let { controller ->
-                    whenQueued(controller) { runCatching { controller.execute(action) } }
+                val controller = runCatching { future.get() }.getOrNull()
+                if (controller == null) release()
+                else whenQueued(controller) {
+                    runCatching { controller.execute(action) }
+                    // Not let go at once: the service still has a stream to resolve before it can hold itself
+                    // up, and losing its last binding in that moment stops it rather than starting the music.
+                    // Counted from the command, not the connection: a slow cold start's queue came back after
+                    // the binding had gone, and the tap with it.
+                    handler.postDelayed(::release, SETTLE_MS)
                 }
-                // Not let go at once: the service still has a stream to resolve before it can hold itself
-                // up, and losing its last binding in that moment stops it rather than starting the music.
-                handler.postDelayed(::release, SETTLE_MS)
             },
             ContextCompat.getMainExecutor(app),
         )
-        // A session that never comes would leave the broadcast open until the system calls it unresponsive.
+        // A session that never comes, or a queue (there's none to restore), would leave the broadcast open until
+        // the system calls it unresponsive.
         handler.postDelayed(::release, GIVE_UP_MS)
     }
 
@@ -118,7 +123,7 @@ class WidgetActions : BroadcastReceiver() {
         /** How long the binding is kept after the command, so the service can settle. */
         private const val SETTLE_MS = 2_000L
 
-        /** The backstop for a session that never connects: inside a broadcast's window. */
+        /** The backstop for a session that never connects, or never has a queue: inside a broadcast's window. */
         private const val GIVE_UP_MS = 7_000L
     }
 }

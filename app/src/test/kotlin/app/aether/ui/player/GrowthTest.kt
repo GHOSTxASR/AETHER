@@ -12,7 +12,7 @@ import kotlin.test.assertTrue
  */
 class GrowthTest {
     private val comingIn: List<Pair<String, (Float) -> Float>> = listOf(
-        "ground" to Growth::ground, "bloom" to Growth::bloom, "bloomScale" to Growth::bloomScale, "film" to Growth::film, "landed" to Growth::landed,
+        "ground" to Growth::ground, "bloom" to Growth::bloom, "bloomScale" to Growth::bloomScale, "head" to Growth::head, "film" to Growth::film, "landed" to Growth::landed,
     )
     private val goingOut: List<Pair<String, (Float) -> Float>> = listOf(
         "face" to Growth::face, "rim" to Growth::rim, "pillCover" to Growth::pillCover, "dock" to Growth::dock,
@@ -36,6 +36,19 @@ class GrowthTest {
         assertEquals(0f, Growth.bloom(0.3f), "nothing of Now Playing before 30%")
         assertTrue(Growth.rim(0.5f) == 1f && Growth.rim(0.92f) == 0f, "the rim goes as the island becomes the screen")
         assertEquals(0.94f, Growth.bloomScale(0f), 1e-6f)
+    }
+
+    @Test fun `the head rides the island's edge, and is never seen against the print`() {
+        // The A059 laid out: the keys' foot, a square cover's top (the closest the print comes), and the pill's own.
+        val headFoot = 290f
+        val printTop = 437f
+        val pillTop = 1968f
+        (0..200).map { it / 200f }.forEach { p ->
+            val foot = headFoot + pillTop * (1f - p)
+            val top = printTop + (art.top - printTop) * (1f - p)
+            assertTrue(Growth.head(p) < 0.02f || foot < top, "the head is on the print at $p")
+        }
+        assertTrue(Growth.head(0.91f) > 0.9f, "held a little way down, it's all there")
     }
 
     @Test fun `every part moves one way only, so the way back is the same path`() {

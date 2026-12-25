@@ -21,7 +21,6 @@ import androidx.media3.exoplayer.source.ProgressiveMediaSource
 import androidx.media3.exoplayer.upstream.Allocator
 import androidx.media3.exoplayer.upstream.LoadErrorHandlingPolicy
 import app.aether.core.model.MediaId
-import app.aether.core.model.Outcome
 import app.aether.core.model.Stream
 import app.aether.core.model.StreamPurpose
 import kotlinx.coroutines.CoroutineScope
@@ -78,11 +77,8 @@ internal class ChosenSources(
                 .createMediaSource(item.buildUpon().setUri(file).setMimeType(null).build())
         }
         if (AudioStore.kept(context, id)) return plain.createMediaSource(item)
-        val stream = when (val outcome = env.stream(id, StreamPurpose.LISTEN, item.toTrack())) {
-            is Outcome.Ok -> outcome.value
-            // The plain path asks again and says why, as it always has.
-            is Outcome.Err -> return plain.createMediaSource(item)
-        }
+        val track = item.toTrack()
+        val stream = lookupForPlayback { env.stream(id, StreamPurpose.LISTEN, track) }
         return if (stream.manifest == Stream.Manifest.NONE) plain.createMediaSource(item) else copySource(stream, item)
     }
 

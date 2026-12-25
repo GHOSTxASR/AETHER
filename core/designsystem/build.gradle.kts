@@ -17,6 +17,8 @@ android {
     buildFeatures { compose = true }
 }
 
+composeCompiler { stabilityConfigurationFiles.add(rootProject.layout.projectDirectory.file("compose-stability.conf")) }
+
 tasks.withType<KotlinCompile>().configureEach {
     compilerOptions { jvmTarget.set(JvmTarget.JVM_17) }
 }

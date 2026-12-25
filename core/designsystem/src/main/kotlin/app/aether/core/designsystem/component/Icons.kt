@@ -25,12 +25,18 @@ import app.aether.core.designsystem.theme.Ink
  * hairline marks, its Fill for play, pause, skip and a liked heart: one family, drawn by one hand);
  * the rooms' own marks on the tab bar (Listen, Discover, Library) and the gear stay AETHER's.
  */
-enum class Glyph { Play, Pause, Next, Previous, Shuffle, Repeat, RepeatOne, Heart, HeartFilled, Queue, Lyrics, More, Down, Back, Search, Close, Plus, Minus, Check, Download, Listen, Discover, Library, Profile, Gear, Share, Video, Forward, Edit, Trash, Sleep, Cast, Sync, Sort }
+enum class Glyph { Play, Pause, Next, Previous, Shuffle, Repeat, RepeatOne, Heart, HeartFilled, Queue, Lyrics, More, Down, Back, Search, Close, Plus, Minus, Check, Download, Listen, Discover, Library, Profile, Gear, Share, Video, Forward, Edit, Trash, Sleep, Cast, Sync, Sort, History, Fill }
 
 @Composable
-fun Icon(glyph: Glyph, modifier: Modifier = Modifier, size: Dp = 22.dp, color: Color = Ink.White, weight: Float = 1.4f) {
+fun Icon(glyph: Glyph, modifier: Modifier = Modifier, size: Dp = 22.dp, color: Color = Ink.White, weight: Float = 1.4f) =
+    Icon(glyph, { color }, modifier, size, weight)
+
+/** A mark whose [color] is asked for as it's drawn: one that keeps changing is only drawn again, never composed. */
+@Composable
+fun Icon(glyph: Glyph, color: () -> Color, modifier: Modifier = Modifier, size: Dp = 22.dp, weight: Float = 1.4f) {
     // Only the gear cuts a hole in itself, so only it is drawn in a layer of its own.
     Canvas(modifier.size(size).then(if (glyph == Glyph.Gear) Modifier.graphicsLayer { compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.Offscreen } else Modifier)) {
+        val color = color()
         PhosphorPaths[glyph]?.let { d ->
             val k = this.size.minDimension / 256f
             scale(k, k, pivot = Offset.Zero) { drawPath(phosphor(glyph, d), color) }
@@ -188,10 +194,18 @@ fun Icon(glyph: Glyph, modifier: Modifier = Modifier, size: Dp = 22.dp, color: C
                 drawRoundRect(color, p(9.5f, 2.8f), Size(5f * u, 2.6f * u), androidx.compose.ui.geometry.CornerRadius(1f * u))
                 drawPath(path { moveTo(5.5f * u, 8.6f * u); lineTo(18.5f * u, 8.6f * u); lineTo(17.4f * u, 20.2f * u); quadraticTo(17.3f * u, 21f * u, 16.4f * u, 21f * u); lineTo(7.6f * u, 21f * u); quadraticTo(6.7f * u, 21f * u, 6.6f * u, 20.2f * u); close() }, color)
             }
+            Glyph.Fill -> { line(17.5f, 17.5f, 6.5f, 6.5f); drawPath(path { moveTo(6.5f * u, 15f * u); lineTo(6.5f * u, 6.5f * u); lineTo(15f * u, 6.5f * u) }, color, style = stroke) }
             Glyph.Sync -> {
                 // Two arrows chasing each other round (Phosphor's arrows-clockwise is drawn in its place).
                 drawArc(color, 200f, 130f, false, p(5f, 5f), Size(14f * u, 14f * u), style = stroke)
                 drawArc(color, 20f, 130f, false, p(5f, 5f), Size(14f * u, 14f * u), style = stroke)
+            }
+            Glyph.History -> {
+                drawArc(color, 211f, 301f, false, p(3f, 3f), Size(18f * u, 18f * u), style = stroke)
+                line(3.8f, 3.5f, 3.8f, 8f)
+                line(3.8f, 8f, 8.3f, 8f)
+                line(12f, 7f, 12f, 12f)
+                line(12f, 12f, 15.5f, 14f)
             }
             Glyph.Sort -> {
                 // One arrow down, one up (Phosphor's arrows-down-up is drawn in its place).

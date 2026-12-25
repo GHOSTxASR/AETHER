@@ -93,6 +93,10 @@ class PictureState internal constructor(initial: ImageBitmap?) {
     var bitmap by mutableStateOf(initial)
         internal set
 
+    /** It was asked for and can't be had: what stands for a picture is shown instead of nothing. */
+    var missing by mutableStateOf(false)
+        internal set
+
     /** It was in memory: drawn on the first frame, nothing to reveal. */
     val fromMemory: Boolean = initial != null
 }
@@ -109,7 +113,9 @@ fun rememberPictureState(url: String?, px: Int, software: Boolean = false, trans
     if (state.bitmap == null && url != null && key != null) {
         LaunchedEffect(key) {
             val result = context.imageLoader.execute(Pictures.request(context, url, px, software, transformation, key))
-            val image = (result as? SuccessResult)?.image?.toBitmap() ?: return@LaunchedEffect
+            val image = (result as? SuccessResult)?.image?.toBitmap()
+            state.missing = image == null
+            if (image == null) return@LaunchedEffect
             state.bitmap = (if (software && image.config == Bitmap.Config.HARDWARE) image.copy(Bitmap.Config.ARGB_8888, false) else image).asImageBitmap()
         }
     }
@@ -144,8 +150,18 @@ fun Picture(
     filterQuality: FilterQuality = FilterQuality.Medium,
     contentDescription: String? = null,
     contentScale: ContentScale = ContentScale.Crop,
+) = Picture(rememberPictureState(url, px, software, transformation), modifier, colorFilter, filterQuality, contentDescription, contentScale)
+
+/** The same, for a picture already asked for ([rememberPictureState]). */
+@Composable
+fun Picture(
+    state: PictureState,
+    modifier: Modifier = Modifier,
+    colorFilter: ColorFilter? = null,
+    filterQuality: FilterQuality = FilterQuality.Medium,
+    contentDescription: String? = null,
+    contentScale: ContentScale = ContentScale.Crop,
 ) {
-    val state = rememberPictureState(url, px, software, transformation)
     val shown = state.arrival()
     val bitmap = state.bitmap ?: return
     Image(

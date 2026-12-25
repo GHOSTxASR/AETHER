@@ -34,6 +34,7 @@ import app.aether.core.designsystem.theme.Ink
 import app.aether.core.designsystem.theme.Space
 import app.aether.core.designsystem.theme.Type
 import app.aether.player.cast.CastController
+import app.aether.ui.common.SheetHead
 
 /**
  * Where the music plays: this phone, or a TV on its Wi-Fi. The list is live (TVs are found, and lost,
@@ -59,8 +60,8 @@ internal fun CastPicker(sheet: DragState) {
             sheet.hide()
         }
     }
+    SheetHead("Play on")
     Column(Modifier.fillMaxWidth().padding(horizontal = Space.edge).padding(bottom = 28.dp)) {
-        Txt("Play on", Type.Display, modifier = Modifier.padding(start = 4.dp, top = 26.dp))
         Txt(
             when {
                 cast.casting -> "Playing on ${cast.connectedName}. Its volume is the phone's volume keys."
@@ -69,7 +70,7 @@ internal fun CastPicker(sheet: DragState) {
             },
             Type.Meta,
             color = Ink.Grey,
-            modifier = Modifier.padding(start = 4.dp, top = 6.dp, bottom = 18.dp),
+            modifier = Modifier.padding(bottom = Space.m),
         )
         Rule()
         Place(
@@ -105,7 +106,7 @@ internal fun CastPicker(sheet: DragState) {
             }
         }
         if (cast.devices.isEmpty() && cast.onLocalNetwork) {
-            Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 20.dp), verticalAlignment = Alignment.CenterVertically) {
+            Row(Modifier.fillMaxWidth().padding(vertical = 20.dp), verticalAlignment = Alignment.CenterVertically) {
                 GridDots()
                 Spacer(Modifier.width(16.dp))
                 Txt("Looking for TVs on this Wi-Fi", Type.Meta, color = Ink.Grey)
@@ -117,7 +118,7 @@ internal fun CastPicker(sheet: DragState) {
 /** One place the music can play: its mark, its name in the capitals, and what it's doing. */
 @Composable
 private fun Place(glyph: Glyph, name: String, state: String?, lit: Boolean, onClick: () -> Unit) {
-    Row(Modifier.fillMaxWidth().quietClick(onClick).padding(horizontal = 4.dp, vertical = 17.dp), verticalAlignment = Alignment.CenterVertically) {
+    Row(Modifier.fillMaxWidth().quietClick(onClick).padding(vertical = 17.dp), verticalAlignment = Alignment.CenterVertically) {
         Icon(glyph, size = 17.dp, color = if (lit) Ink.White else Ink.Grey)
         Spacer(Modifier.width(20.dp))
         Column(Modifier.weight(1f)) {

@@ -23,6 +23,7 @@ import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 
 /**
  * The sources AETHER knows, routed by id: `ytm:…` goes to YouTube Music, `local:…` to the phone.
@@ -74,14 +75,14 @@ class SourceManager(sources: List<MusicSource>, primaryId: String, private val n
     /** A source the listener added (by its address) joins the others. */
     fun register(source: MusicSource) {
         byId[source.id] = source
-        _all.value = _all.value.filter { it.id != source.id } + source
+        _all.update { all -> all.filter { it.id != source.id } + source }
         // Something new to ask: what no one had may be there now.
         misses.clear()
     }
 
     fun unregister(id: String) {
         byId.remove(id)
-        _all.value = _all.value.filter { it.id != id }
+        _all.update { all -> all.filter { it.id != id } }
     }
 
     fun of(id: MediaId): MusicSource? = byId[id.source]
@@ -155,7 +156,7 @@ class SourceManager(sources: List<MusicSource>, primaryId: String, private val n
 
     private fun choose(id: MediaId, copy: Stream) {
         copies[id] = copy
-        _served.value = _served.value + (id to copy.servedBy.orEmpty())
+        _served.update { it + (id to copy.servedBy.orEmpty()) }
     }
 
     /** The copy that turned up late for [id], if one did and it still plays, to carry the song over to. */
@@ -163,12 +164,12 @@ class SourceManager(sources: List<MusicSource>, primaryId: String, private val n
 
     /** [id] is heard from its late copy now (carried over to it): Now Playing names where it came from. */
     fun hearing(id: MediaId) {
-        late[id]?.let { _served.value = _served.value + (id to it.servedBy.orEmpty()) }
+        late[id]?.let { copy -> _served.update { it + (id to copy.servedBy.orEmpty()) } }
     }
 
     /** [id] is heard from its own source again, unless its copy has been chosen for it. */
     fun notHearing(id: MediaId) {
-        if (!copies.containsKey(id)) _served.value = _served.value - id
+        if (!copies.containsKey(id)) _served.update { it - id }
     }
 
     /** The player goes over to [id]'s late copy for good: from now on, read again, it's the copy. */
@@ -186,7 +187,7 @@ class SourceManager(sources: List<MusicSource>, primaryId: String, private val n
 
     private fun forgetCopy(id: MediaId) {
         copies.remove(id)
-        _served.value = _served.value - id
+        _served.update { it - id }
     }
 
     /**

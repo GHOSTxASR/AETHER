@@ -1445,6 +1445,35 @@ fun planTransition(
 }
 
 /**
+ * Whether [planTransition] would answer for this pair at once. Finding where two songs meet best takes some
+ * milliseconds the first time, too long for the thread that draws: [prepareTransition] does it on another.
+ */
+fun transitionReady(
+    analysis: TrackAnalysis,
+    nextAnalysis: TrackAnalysis,
+    currentTrack: TransitionTrackInfo,
+    nextTrack: TransitionTrackInfo,
+    duration: Double,
+): Boolean = EndMix.ready(
+    analysis, max(duration.orZero(), trackDurationSeconds(currentTrack)),
+    nextAnalysis, max(nextAnalysis.duration.orZero(), trackDurationSeconds(nextTrack)),
+)
+
+/** Finds where this pair meets best, for [planTransition] to answer with. */
+fun prepareTransition(
+    analysis: TrackAnalysis,
+    nextAnalysis: TrackAnalysis,
+    currentTrack: TransitionTrackInfo,
+    nextTrack: TransitionTrackInfo,
+    duration: Double,
+) {
+    EndMix.plan(
+        analysis, max(duration.orZero(), trackDurationSeconds(currentTrack)),
+        nextAnalysis, max(nextAnalysis.duration.orZero(), trackDurationSeconds(nextTrack)), now = 0.0,
+    )
+}
+
+/**
  * Apple-style Automix window: mixing is confined to the last [MIX_WINDOW_SECONDS] of the outgoing
  * track and the first [MIX_WINDOW_SECONDS] of the incoming one. The planner's own overlaps are far
  * shorter than this in practice, so the clamp is a guard that keeps the invariant true no matter how
@@ -1568,6 +1597,15 @@ private fun planTransitionInner(
 
     val nextLength = max(nextAnalysis.duration.orZero(), trackDurationSeconds(nextTrack))
 
+    // Where both ends were measured, the mix is timed off them: beats fitted
+    // where the two songs meet, and an exit and entry chosen by who is singing.
+    // Everything below is for the pairs that weren't.
+    if (advanced && phraseBars == 0) {
+        EndMix.plan(analysis, length, nextAnalysis, nextLength, playbackTime)?.let { mix ->
+            return endMixPlan(mix, analysis, nextAnalysis, playbackTime, policy.reasons)
+        }
+    }
+
     // A pair no speed-up can match that also clashes in key or sings on both
     // sides has nothing a DJ gesture can fix: every one of them put two loud,
     // unsynced songs on top of each other mid-arrangement. The listener's own
@@ -1673,6 +1711,57 @@ private fun planTransitionInner(
         ),
         nextAnalysis,
         nextLength,
+    )
+}
+
+/** Two voices for more than this share of a handover whose tempi don't meet: a plain fade, not a filter ride. */
+private const val RIDE_DUET_SHARE = 0.15
+
+/** [mix] as the renderer takes it: the styles are the ones it has always had. */
+private fun endMixPlan(
+    mix: EndMix.Choice,
+    analysis: TrackAnalysis,
+    nextAnalysis: TrackAnalysis,
+    playbackTime: Double,
+    policyReasons: List<String>,
+): TransitionPlan {
+    val started = playbackTime >= mix.start
+    val duet = (mix.duet / mix.seconds).coerceIn(0.0, 1.0)
+    val style = when {
+        mix.matched -> TransitionStyle.DJ_BLEND
+        mix.beat <= 0 || duet > RIDE_DUET_SHARE -> TransitionStyle.EQUAL_POWER
+        else -> TransitionStyle.DJ_FILTER
+    }
+    val name = if (mix.matched) "beat-mix" else "end-mix"
+    return TransitionPlan(
+        shouldStart = started,
+        markerVisible = true,
+        transitionStart = mix.start,
+        transitionEnd = mix.end,
+        fadeSeconds = mix.seconds,
+        handoffStartSeconds = 0.0,
+        handoffDuration = mix.seconds,
+        incomingCueTime = mix.cue,
+        incomingHandoffTime = mix.cue + mix.seconds * mix.rate,
+        incomingPlaybackRate = if (mix.matched) roundRate(mix.rate) else 1.0,
+        outgoingPlaybackRate = 1.0,
+        pickupSeconds = EndMix.soundStart(nextAnalysis) ?: 0.0,
+        transitionBeats = mix.beats,
+        bassSwap = style != TransitionStyle.EQUAL_POWER,
+        bassSwapFraction = if (mix.beats > 0) mix.swapBeat.toDouble() / mix.beats else DEFAULT_BASS_SWAP_FRACTION,
+        transitionStyle = style,
+        filterSweep = if (style == TransitionStyle.DJ_FILTER) FILTER_SWEEP else 0.0,
+        filterVariant = if (style == TransitionStyle.DJ_FILTER) {
+            fallbackVariantFor(analysis, nextAnalysis, mix.end, mix.beat)
+        } else {
+            FilterTransitionVariant.SWEEP
+        },
+        vocalOverlap = duet,
+        beatSeconds = mix.beat,
+        phaseLock = false,
+        echoSeconds = 0.0,
+        policyReasons = policyReasons,
+        reason = if (started) "smart-$name" else "before-$name",
     )
 }
 

@@ -280,7 +280,7 @@ fun FolderCard(
                     },
                 )
                 if (flying == null) {
-                    FolderWords(title, detail, Modifier.align(Alignment.TopEnd).padding(top = height * 0.17f, end = WordsInset, start = WordsInset))
+                    FolderWords(title, detail, width - WordsInset * 2, Modifier.align(Alignment.TopEnd).padding(top = height * 0.17f, end = WordsInset, start = WordsInset))
                 } else {
                     // The words as they're set on the small folder give way to those on the large one
                     // (a long name wraps differently), and neither scales with the folder.
@@ -295,6 +295,7 @@ fun FolderCard(
                     FolderWords(
                         title,
                         detail,
+                        fromWidth - WordsInset * 2,
                         Modifier
                             .align(Alignment.TopEnd)
                             .padding(top = height * 0.17f, end = WordsInset)
@@ -304,6 +305,7 @@ fun FolderCard(
                     FolderWords(
                         title,
                         detail,
+                        width - WordsInset * 2,
                         Modifier
                             .align(Alignment.TopEnd)
                             .padding(top = height * 0.17f, end = WordsInset, start = WordsInset)
@@ -329,10 +331,11 @@ private const val FrostStrength = 0.4f
 /** Over which part of a flight the words of the small folder give way to those of the large. */
 private fun wordsArrive(t: Float): Float = ((t - 0.2f) / 0.45f).coerceIn(0f, 1f)
 
+/** The folder's name and what's in it, in the [room] it has: a long word is set a little smaller, never broken. */
 @Composable
-private fun FolderWords(title: String, detail: String?, modifier: Modifier) {
+private fun FolderWords(title: String, detail: String?, room: Dp, modifier: Modifier) {
     Column(modifier, horizontalAlignment = Alignment.End) {
-        Txt(title, Type.TitleSmall, maxLines = 2, align = TextAlign.End)
+        Txt(title, wordsThatFit(title, Type.TitleSmall, room), maxLines = 2, align = TextAlign.End)
         if (detail != null) Txt(detail, Type.Label, color = Color.White.copy(alpha = 0.72f), maxLines = 1, upper = true)
     }
 }

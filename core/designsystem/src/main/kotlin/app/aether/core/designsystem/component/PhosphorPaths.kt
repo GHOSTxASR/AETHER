@@ -9,6 +9,8 @@ package app.aether.core.designsystem.component
 
 /** Each mark's outline on Phosphor's 256-unit grid. */
 internal val PhosphorPaths: Map<Glyph, String> = mapOf(
+    // arrow-up-left (Light): puts what's beside it up into the field.
+    Glyph.Fill to "M58,64V168a6,6,0,0,0,12,0V78.48L187.76,196.24a6,6,0,0,0,8.48-8.48L78.48,70H168a6,6,0,0,0,0-12H64A6,6,0,0,0,58,64Z",
     // arrows-clockwise (Light).
     Glyph.Sync to "M222,48V96a6,6,0,0,1-6,6H168a6,6,0,0,1,0-12h33.52L183.47,72a81.51,81.51,0,0,0-57.53-24h-.46A81.5,81.5,0,0,0,68.19,71.28a6,6,0,1,1-8.38-8.58,93.38,93.38,0,0,1,65.67-26.76H126a93.45,93.45,0,0,1,66,27.53l18,18V48a6,6,0,0,1,12,0ZM187.81,184.72a81.5,81.5,0,0,1-57.29,23.34h-.46a81.51,81.51,0,0,1-57.53-24L54.48,166H88a6,6,0,0,0,0-12H40a6,6,0,0,0-6,6v48a6,6,0,0,0,12,0V174.48l18,18.05a93.45,93.45,0,0,0,66,27.53h.52a93.38,93.38,0,0,0,65.67-26.76,6,6,0,1,0-8.38-8.58Z",
     // arrows-down-up (Light).

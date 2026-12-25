@@ -15,7 +15,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
@@ -26,7 +25,6 @@ import androidx.compose.ui.graphics.ColorMatrix
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.ShaderBrush
 import androidx.compose.ui.graphics.asAndroidBitmap
-import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -34,15 +32,11 @@ import androidx.compose.ui.platform.LocalDensity
 import app.aether.core.designsystem.glass.LocalReduceMotion
 import app.aether.core.designsystem.theme.Ink
 import app.aether.core.model.Artwork
-import coil3.compose.AsyncImage
-import coil3.imageLoader
-import coil3.request.ImageRequest
-import coil3.request.SuccessResult
-import coil3.request.allowHardware
-import coil3.toBitmap
 import kotlin.math.max
 import app.aether.core.designsystem.glass.GlassQuality
 import app.aether.core.designsystem.glass.LocalGlassQuality
+import androidx.compose.ui.draw.drawBehind
+import app.aether.core.designsystem.component.drawBlankRecord
 
 /**
  * How a picture is shown. Not every picture gets the same: the screen and the artwork decide
@@ -84,7 +78,7 @@ sealed interface ArtTreatment {
  * box). [develop] (0..1, read as it draws, so a print developing doesn't compose anything again) is
  * Now Playing's darkroom arrival; given at all, the picture always takes the shader's path, so it's
  * the same picture from its first frame to its last. [animateGrain] keeps the grain alive on screens
- * where the picture is the subject.
+ * where the picture is the subject. [blank] puts a blank record where there's no picture to be had.
  */
 @Composable
 fun TreatedArtwork(
@@ -95,12 +89,14 @@ fun TreatedArtwork(
     develop: (() -> Float)? = null,
     animateGrain: Boolean = false,
     contentDescription: String? = null,
+    blank: Boolean = false,
 ) {
     val url = artwork.url(sizeHintPx)
     // The original is a plain image unless it's developing: then it takes the shader path.
     if (url == null || (treatment == ArtTreatment.Original && develop == null)) {
-        Box(modifier.background(Ink.Charcoal)) {
-            if (url != null) Picture(url, sizeHintPx, Modifier.fillMaxSize(), contentDescription = contentDescription)
+        val picture = rememberPictureState(url, sizeHintPx)
+        Box(modifier.background(Ink.Charcoal).then(if (blank && (url == null || picture.missing)) BlankRecord else Modifier)) {
+            if (url != null) Picture(picture, Modifier.fillMaxSize(), contentDescription = contentDescription)
         }
         return
     }
@@ -136,6 +132,8 @@ fun TreatedArtwork(
         alive,
     )
 }
+
+private val BlankRecord = Modifier.drawBehind { drawBlankRecord() }
 
 @RequiresApi(Build.VERSION_CODES.TIRAMISU)
 @Composable

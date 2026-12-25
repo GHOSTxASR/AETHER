@@ -292,6 +292,7 @@ internal class PrecisionAudioSink(
         if (streamStartPending) {
             streamStartPending = false
             dspChain.onStreamStart(streamPositionUs(presentationTimeUs))
+            if (presentationTimeUs != C.TIME_UNSET) dspChain.transition.heard.firstUs = presentationTimeUs - outputStreamOffsetUs
         }
 
         val port = loop
@@ -480,6 +481,7 @@ internal class PrecisionAudioSink(
         if (processed != C.TIME_UNSET) {
             dspChain.transition.leadUs = (processed - position).coerceAtLeast(0L)
         }
+        dspChain.transition.heard.read(position - outputStreamOffsetUs, System.nanoTime())
         val port = loop
         if (port.outArm != null || port.inArm != null) {
             port.positionUs = position - port.streamOffsetUs
@@ -635,6 +637,7 @@ internal class PrecisionAudioSink(
     override fun flush() {
         processedEndUs = C.TIME_UNSET
         dspChain.transition.leadUs = 0L
+        dspChain.transition.heard.clear()
         loopInterrupted()
         streaming = false
         streamStartPending = true
@@ -654,6 +657,7 @@ internal class PrecisionAudioSink(
     override fun reset() {
         processedEndUs = C.TIME_UNSET
         dspChain.transition.leadUs = 0L
+        dspChain.transition.heard.clear()
         loopInterrupted()
         streaming = false
         streamStartPending = true

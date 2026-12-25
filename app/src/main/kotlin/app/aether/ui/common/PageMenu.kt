@@ -3,7 +3,6 @@
 package app.aether.ui.common
 
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -16,13 +15,11 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsIgnoringVisibility
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -35,7 +32,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
@@ -97,8 +93,8 @@ fun BoxScope.PageCornerMenu(corner: PageCorner, shown: Boolean) {
     val open = corner.open && shown
     // Back folds the menu away first.
     androidx.activity.compose.BackHandler(enabled = open) { corner.open = false }
-    val menu by animateFloatAsState(if (open) 1f else 0f, Motion.fluid(0.34f, 0.86f, 0.002f), label = "page menu")
-    if (menu > 0.002f) Box(Modifier.fillMaxSize().pointerInput(Unit) { detectTapGestures { corner.open = false } })
+    val menu by animateFloatAsState(if (open) 1f else 0f, PaneComes, label = "page menu")
+    if (open) Box(Modifier.fillMaxSize().pointerInput(Unit) { detectTapGestures { corner.open = false } })
     GlassCircle(
         Glyph.More,
         "More",
@@ -126,13 +122,13 @@ fun BoxScope.PageCornerMenu(corner: PageCorner, shown: Boolean) {
             .padding(end = Space.edge, top = 58.dp)
             .graphicsLayer {
                 alpha = menu.coerceIn(0f, 1f)
-                val k = 0.85f + 0.15f * menu
+                val k = PaneGrowsFrom + (1f - PaneGrowsFrom) * menu
                 scaleX = k
                 scaleY = k
                 transformOrigin = TransformOrigin(1f, 0f)
             }
             .width(220.dp)
-            .liquidGlass(RoundedCornerShape(24.dp), GlassWeight.Pane)
+            .liquidGlass(Corners.Large, GlassWeight.Pane)
             .padding(vertical = 8.dp),
     ) {
         entries.forEach { e ->
@@ -140,8 +136,11 @@ fun BoxScope.PageCornerMenu(corner: PageCorner, shown: Boolean) {
                 Modifier
                     .fillMaxWidth()
                     .quietClick {
-                        corner.open = false
-                        e.onClick()
+                        // Once: a second touch as it folds away isn't another answer.
+                        if (corner.open) {
+                            corner.open = false
+                            e.onClick()
+                        }
                     }
                     .padding(horizontal = 20.dp, vertical = 15.dp),
                 verticalAlignment = Alignment.CenterVertically,
@@ -161,30 +160,15 @@ fun BoxScope.PageCornerMenu(corner: PageCorner, shown: Boolean) {
 @Composable
 fun ConfirmDialog(title: String, body: String, confirm: String, onConfirm: () -> Unit, onDismiss: () -> Unit) {
     // Back keeps everything, as a touch outside does; it never takes the page with it.
-    androidx.activity.compose.BackHandler(onBack = onDismiss)
-    Box(
-        Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.72f)).pointerInput(Unit) { detectTapGestures { onDismiss() } },
-        contentAlignment = Alignment.Center,
-    ) {
-        Column(
-            Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 24.dp)
-                // Black under the glass: the question is read, not the page through it.
-                .background(Color.Black.copy(alpha = 0.7f), RoundedCornerShape(28.dp))
-                .liquidGlass(RoundedCornerShape(28.dp), GlassWeight.Pane)
-                .pointerInput(Unit) { detectTapGestures { } }
-                .padding(28.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-        ) {
-            Txt(title, Type.Display, align = TextAlign.Center)
-            Spacer(Modifier.height(12.dp))
-            Txt(body, Type.Aside, color = Ink.Grey, align = TextAlign.Center)
-            Spacer(Modifier.height(24.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                GlassButton("Keep", onClick = onDismiss)
-                GlassButton(confirm, onClick = onConfirm, lit = true)
-            }
+    Dialog(onDismiss) {
+        Spacer(Modifier.height(4.dp))
+        Txt(title, Type.Display, align = TextAlign.Center, maxLines = 3)
+        Spacer(Modifier.height(12.dp))
+        Txt(body, Type.Aside, color = Ink.Grey, align = TextAlign.Center)
+        Spacer(Modifier.height(24.dp))
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            GlassButton("Keep", onDismiss, Modifier.weight(1f))
+            GlassButton(confirm, onConfirm, Modifier.weight(1f), lit = true)
         }
     }
 }

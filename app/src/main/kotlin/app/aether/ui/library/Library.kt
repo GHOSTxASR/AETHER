@@ -4,12 +4,6 @@ package app.aether.ui.library
 
 import app.aether.ui.folderPreview
 import app.aether.core.designsystem.theme.Motion
-import androidx.compose.runtime.rememberUpdatedState
-import androidx.compose.runtime.SideEffect
-import androidx.compose.ui.layout.onGloballyPositioned
-import androidx.compose.foundation.gestures.awaitFirstDown
-import androidx.compose.foundation.gestures.awaitEachGesture
-import androidx.compose.ui.zIndex
 import androidx.compose.foundation.gestures.animateScrollBy
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -21,10 +15,10 @@ import androidx.compose.foundation.layout.statusBarsIgnoringVisibility
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.WindowInsets
 import app.aether.ui.common.rememberPageListState
-import androidx.compose.foundation.border
-import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -36,12 +30,13 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -58,22 +53,15 @@ import app.aether.core.designsystem.component.AlbumCard
 import app.aether.core.designsystem.component.GlassCircle
 import app.aether.core.designsystem.component.GlassPill
 import app.aether.core.designsystem.component.GlassSegments
+import app.aether.core.designsystem.component.SectionHeading
 import app.aether.core.designsystem.component.Strapline
-import app.aether.core.designsystem.glass.GlassWeight
-import app.aether.core.designsystem.glass.liquidGlass
-import app.aether.core.designsystem.theme.Corners
 import app.aether.core.designsystem.theme.Space
 import app.aether.ui.common.TrackList
 import app.aether.core.designsystem.component.ArtistCard
-import app.aether.core.designsystem.component.FolderCard
 import app.aether.core.designsystem.component.FolderFile
-import app.aether.core.designsystem.component.GlassButton
 import app.aether.core.designsystem.component.Glyph
-import app.aether.core.designsystem.component.IconAction
 import app.aether.core.designsystem.component.Notice
-import app.aether.core.designsystem.component.TrackRow
 import app.aether.core.designsystem.component.Txt
-import app.aether.core.designsystem.component.quietClick
 import app.aether.core.designsystem.theme.Ink
 import app.aether.core.designsystem.theme.Type
 import app.aether.core.model.songCount
@@ -89,7 +77,6 @@ import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
-import kotlin.math.abs
 import androidx.compose.foundation.Image
 import androidx.compose.ui.res.painterResource
 import app.aether.R
@@ -106,7 +93,29 @@ import app.aether.ui.common.ListOrder
 import app.aether.ui.common.OrderBy
 import app.aether.ui.common.OrderKey
 import app.aether.ui.common.inOrder
+import app.aether.ui.common.rememberDerived
 import app.aether.ui.common.rememberOrdering
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.map
+import app.aether.ui.common.ShelfSpace
+import app.aether.ui.common.halfPage
+import app.aether.ui.detail.UnderKeys
+import app.aether.ui.detail.HeadKey
+import app.aether.ui.common.Carried
+import app.aether.ui.common.CarriedSong
+import app.aether.ui.common.rememberReorder
+import androidx.activity.compose.BackHandler
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.animation.core.VisibilityThreshold
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.foundation.layout.offset
+import androidx.compose.runtime.DisposableEffect
+import app.aether.core.designsystem.component.LocalHaptics
+import kotlin.math.roundToInt
+import app.aether.core.data.PlaylistEntry
 
 private enum class Shelf(val label: String) { Playlists("Playlists"), Kept("Kept"), Phone("On this phone"), Songs("Songs"), Albums("Albums"), Artists("Artists"), History("History") }
 
@@ -119,26 +128,22 @@ fun LibraryScreen() {
     var shelf by rememberSaveable { mutableStateOf(Shelf.Playlists) }
     var naming by remember { mutableStateOf(false) }
     var importing by remember { mutableStateOf(false) }
-    val bringing by container.transfer.state.collectAsStateWithLifecycle()
-    val liked by container.library.liked.collectAsStateWithLifecycle(emptyList())
-    // Kept across recompositions (a download's progress recomposes this page): asked again each time, each
-    // one opened a new subscription and read every playlist's first songs over.
-    val playlistsFlow = remember(container) { container.library.playlistsWithPreview() }
-    val playlists by playlistsFlow.collectAsStateWithLifecycle(emptyList())
-    val saved by container.library.savedPlaylists.collectAsStateWithLifecycle(emptyList())
-    val albums by container.library.albums.collectAsStateWithLifecycle(emptyList())
-    val artists by container.library.artists.collectAsStateWithLifecycle(emptyList())
-    val historyFlow = remember(container) { container.library.history(200) }
-    val history by historyFlow.collectAsStateWithLifecycle(emptyList())
-    val kept by container.downloads.entries.collectAsStateWithLifecycle()
-    val snapshots by container.snapshots.all.collectAsStateWithLifecycle()
-    val online by container.online.now.collectAsStateWithLifecycle()
-    // The catalogue's playlists in the Library: saved ones, and ones songs were kept from.
-    val fromCatalogue = remember(saved, snapshots) {
-        saved + snapshots.values.filter { it.keptFrom && saved.none { s -> s.id == it.playlist.id } }.map { it.playlist }
-    }
-    // The phone's own music: read only with the listener's permission.
-    val music = rememberPhoneMusic()
+    // What the library holds is read by the shelf that shows it, never here. This room stays made while
+    // another is open: read for the whole page, a song listened to, a like, or each second of a download
+    // drew every shelf again, unseen, under whatever was being done.
+    val library = container.library
+    val liked = library.liked.collectAsStateWithLifecycle(library.likedNow().orEmpty())
+    val playlists = remember(library) { library.playlistsWithPreview() }.collectAsStateWithLifecycle(emptyList())
+    val saved = library.savedPlaylists.collectAsStateWithLifecycle(emptyList())
+    val savedTimes = library.savedPlaylistTimes.collectAsStateWithLifecycle(emptyMap())
+    val albums = library.albums.collectAsStateWithLifecycle(emptyList())
+    val artists = library.artists.collectAsStateWithLifecycle(emptyList())
+    val kept = container.downloads.entries.collectAsStateWithLifecycle()
+    val snapshots = container.snapshots.all.collectAsStateWithLifecycle()
+    val online = container.online.now.collectAsStateWithLifecycle()
+    // The phone's own music (read only with the listener's permission) and the history: only while they show.
+    val music = if (shelf == Shelf.Phone) rememberPhoneMusic() else null
+    val days = if (shelf == Shelf.History) rememberDays() else null
     // Each shelf as the listener last ordered it; newest first until they choose.
     val playlistOrder = rememberOrdering("playlists", ListOrder.Playlists)
     val keptOrder = rememberOrdering("kept", ListOrder.Songs)
@@ -146,11 +151,43 @@ fun LibraryScreen() {
     val phoneOrder = rememberOrdering("phone", ListOrder.PhoneSongs)
     val albumOrder = rememberOrdering("albums", ListOrder.Albums)
     val artistOrder = rememberOrdering("artists", ListOrder.Artists)
-    val savedTimes by container.library.savedPlaylistTimes.collectAsStateWithLifecycle(emptyMap())
-    val likedShown = remember(liked, likedOrder.order) { liked.inOrder(likedOrder.order, OrderBy.Songs) }
-    val keptShown = remember(kept, keptOrder.order) { kept.values.filter { it.status == Downloads.Status.Kept }.map { it.track }.inOrder(keptOrder.order, OrderBy.Songs) }
-    val albumsShown = remember(albums, albumOrder.order) { albums.inOrder(albumOrder.order, OrderBy(name = { it.title }, artist = { a -> a.artists.joinToString { it.name } })) }
-    val artistsShown = remember(artists, artistOrder.order) { artists.inOrder(artistOrder.order, OrderBy(name = { it.name })) }
+    val folders by rememberDerived(playlistOrder) {
+        // Made or saved, then changed: the listener's own by when they made and last changed them, the
+        // catalogue's by when they came into the library.
+        val own = playlists.value.map { p ->
+            Shelved(
+                FolderPreview("folder:local:${p.id}", p.title, songCount(p.count), p.preview.firstOrNull()?.artwork ?: Artwork.None, p.preview.map { FolderFile(it.title, it.artwork) }),
+                Route.LocalPlaylist(p.id),
+                added = p.createdAt,
+                modified = p.updatedAt,
+            )
+        }
+        // The catalogue's playlists in the Library: saved ones, and ones songs were kept from.
+        val held = snapshots.value
+        val catalogue = (saved.value + held.values.filter { it.keptFrom }.map { it.playlist }).distinctBy { it.id }.map { p ->
+            val at = savedTimes.value[p.id.value] ?: held[p.id]?.keptAt ?: 0L
+            val songs = held[p.id]?.songs.orEmpty()
+            // With no connection, a folder says how much of it is here.
+            val here = if (online.value) 0 else songs.count { kept.value[it]?.status == Downloads.Status.Kept }
+            val away = !online.value && here == 0
+            val detail = if (online.value) p.author else if (away) "Needs a connection" else "$here of ${songs.size} kept"
+            Shelved(FolderPreview("folder:${p.id}", p.title, detail, p.artwork, emptyList()), Route.Playlist(p.id), added = at, modified = at, away = away)
+        }
+        val first = liked.value
+        val likes = Shelved(
+            FolderPreview(LikedFolderKey, "Liked songs", songCount(first.size), first.firstOrNull()?.artwork ?: Artwork.None, first.take(3).map { FolderFile(it.title, it.artwork) }),
+            Route.Liked,
+        )
+        listOf(likes) + (own + catalogue).distinctBy { it.folder.key }.inOrder(playlistOrder.order, OrderBy(name = { it.folder.title }, added = { it.added }, modified = { it.modified }))
+    }
+    val likedShown by rememberDerived(likedOrder) { liked.value.inOrder(likedOrder.order, OrderBy.Songs) }
+    val keptShown by rememberDerived(keptOrder) { kept.value.values.filter { it.status == Downloads.Status.Kept }.map { it.track }.inOrder(keptOrder.order, OrderBy.Songs) }
+    val noneKept by rememberDerived { kept.value.isEmpty() }
+    val coming by rememberDerived { kept.value.values.any { it.comingDown } }
+    val albumsShown by rememberDerived(albumOrder) { albums.value.inOrder(albumOrder.order, OrderBy(name = { it.title }, artist = { a -> a.artists.joinToString { it.name } })) }
+    val artistsShown by rememberDerived(artistOrder) { artists.value.inOrder(artistOrder.order, OrderBy(name = { it.name })) }
+    val playLiked: (Int) -> Unit = { i -> actions.play(likedShown, i) }
+    val playKept: (Int) -> Unit = { i -> actions.play(keptShown, i) }
 
     Box(Modifier.fillMaxSize()) {
         LazyColumn(Modifier.fillMaxSize(), state = rememberPageListState(), contentPadding = PaddingValues(bottom = 0.dp)) {
@@ -158,144 +195,139 @@ fun LibraryScreen() {
                 // The settings key floats in the shell's top corner, over the frost. Over the room's
                 // name, the keeper's crossed keys.
                 Column(Modifier.fillMaxWidth().windowInsetsPadding(WindowInsets.statusBarsIgnoringVisibility), horizontalAlignment = Alignment.CenterHorizontally) {
-                    Spacer(Modifier.height(64.dp))
-                    Image(painterResource(R.drawable.emblem_keys), contentDescription = null, modifier = Modifier.height(46.dp))
-                    Spacer(Modifier.height(14.dp))
+                    Box(Modifier.fillMaxWidth().padding(top = 60.dp, start = Space.edge, end = Space.edge).height(48.dp), contentAlignment = Alignment.Center) {
+                        Image(painterResource(R.drawable.emblem_keys), contentDescription = null, modifier = Modifier.height(40.dp))
+                    }
                     Txt("Library", Type.Monument)
-                    Spacer(Modifier.height(26.dp))
+                    Spacer(Modifier.height(16.dp))
                     GlassSegments(Shelf.entries.map { it.label }, shelf.ordinal, { shelf = Shelf.entries[it] }, Modifier.padding(horizontal = Space.edge))
-                    Spacer(Modifier.height(18.dp))
+                    Spacer(Modifier.height(Space.l))
                 }
             }
             when (shelf) {
                 Shelf.Playlists -> {
-                    item(key = "order:playlists") { OrderKey(playlistOrder, Modifier.padding(bottom = 6.dp)) }
-                    // Made or saved, then changed: the listener's own by when they made and last changed them, the
-                    // catalogue's by when they came into the library.
-                    val shelved = buildList<Shelved> {
-                        playlists.forEach { p ->
-                            add(Shelved(p.title, p.createdAt, p.updatedAt) {
-                                FolderLink(
-                                    FolderPreview("folder:local:${p.id}", p.title, songCount(p.count), p.preview.firstOrNull()?.artwork ?: Artwork.None, p.preview.map { FolderFile(it.title, it.artwork) }),
-                                    Route.LocalPlaylist(p.id),
-                                )
-                            })
+                    item(key = "order:playlists") {
+                        val progress = when (val transfer = container.transfer.state.collectAsStateWithLifecycle().value) {
+                            is app.aether.transfer.Transfer.State.Reading -> "Reading"
+                            is app.aether.transfer.Transfer.State.Finding ->
+                                if (transfer.total > 0) "${transfer.done * 100 / transfer.total}%" else "Finding"
+                            is app.aether.transfer.Transfer.State.Done -> "Done"
+                            else -> null
                         }
-                        fromCatalogue.forEach { p ->
-                            val at = savedTimes[p.id.value] ?: snapshots[p.id]?.keptAt ?: 0L
-                            add(Shelved(p.title, at, at) {
-                                val songs = snapshots[p.id]?.tracks.orEmpty()
-                                val here = songs.count { kept[it.id]?.status == Downloads.Status.Kept }
-                                if (!online && here == 0) {
-                                    // Nothing of it on the phone, and no connection to fetch it: grey, and closed.
-                                    Box {
-                                        FolderLink(FolderPreview("folder:${p.id}", p.title, "Needs a connection", p.artwork, emptyList()), Route.Playlist(p.id), Modifier.graphicsLayer { alpha = 0.32f })
-                                        Box(Modifier.matchParentSize().pointerInput(Unit) { detectTapGestures { actions.keep.note("None of its songs are on this phone") } })
-                                    }
-                                } else {
-                                    val detail = if (!online) "$here of ${songs.size} kept" else p.author
-                                    FolderLink(FolderPreview("folder:${p.id}", p.title, detail, p.artwork, emptyList()), Route.Playlist(p.id))
-                                }
-                            })
-                        }
-                    }.inOrder(playlistOrder.order, OrderBy(name = { it.title }, added = { it.added }, modified = { it.modified }))
-                    val cards = buildList<@Composable () -> Unit> {
-                        add {
-                            FolderLink(
-                                FolderPreview(LikedFolderKey, "Liked songs", songCount(liked.size), liked.firstOrNull()?.artwork ?: Artwork.None, liked.take(3).map { FolderFile(it.title, it.artwork) }),
-                                Route.Liked,
-                            )
-                        }
-                        shelved.forEach { add(it.card) }
-                        add { NewTile(onClick = { naming = true }) }
-                        add {
-                            // How far an import running in the background has got, under its key.
-                            val under = when (val b = bringing) {
-                                is app.aether.transfer.Transfer.State.Reading -> "Reading"
-                                is app.aether.transfer.Transfer.State.Finding -> if (b.total > 0) "${b.done * 100 / b.total}%" else "Finding"
-                                is app.aether.transfer.Transfer.State.Done -> "Done"
-                                else -> null
+                        Column(Modifier.fillMaxWidth().padding(horizontal = Space.edge).padding(bottom = 6.dp)) {
+                            FlowRow(
+                                Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                OrderKey(playlistOrder, Modifier.width(IntrinsicSize.Max))
+                                GlassPill("Import", small = true, onClick = { importing = true })
+                                GlassPill("New", icon = Glyph.Plus, small = true, onClick = { naming = true })
                             }
-                            ImportTile(under, onClick = { importing = true })
+                            if (progress != null) {
+                                Strapline(progress, Modifier.align(Alignment.CenterHorizontally).padding(top = 8.dp))
+                            }
                         }
                     }
-                    items(cards.chunked(2)) { pair ->
-                        Row(Modifier.fillMaxWidth().padding(horizontal = Space.edge, vertical = 12.dp), horizontalArrangement = Arrangement.SpaceBetween) {
-                            pair.forEach { it() }
-                            if (pair.size == 1) Spacer(Modifier.width(168.dp))
-                        }
+                    val shelved = folders
+                    items((shelved.size + 1) / 2, key = { shelved[it * 2].folder.key }, contentType = { "folders" }) { row ->
+                        FolderPair(shelved[row * 2], shelved.getOrNull(row * 2 + 1))
+                    }
+                    val songs = liked.value
+                    if (songs.isNotEmpty()) item(key = "recently-added") {
+                        SectionHeading("Recently added", Modifier.padding(top = ShelfSpace.Above, bottom = ShelfSpace.Heading), strapline = "Liked songs")
+                        TrackList(remember(songs) { songs.take(3) }, playContext = songs)
                     }
                 }
                 Shelf.Songs -> {
-                    if (liked.isEmpty()) item { Notice("No liked songs yet", "Tap the heart on Now Playing to keep a song here.") }
+                    val songs = likedShown
+                    if (songs.isEmpty()) item { Notice("No liked songs yet", "Tap the heart on Now Playing to keep a song here.") }
                     else {
-                        item { PlayRow(likedShown) }
-                        item(key = "order:liked") { OrderKey(likedOrder, Modifier.padding(bottom = 18.dp)) }
-                        item { TrackList(likedShown, playContext = likedShown) }
+                        item(key = "play:liked") { PlayRow(songs, Modifier.padding(bottom = UnderKeys)) }
+                        item(key = "order:liked") { OrderKey(likedOrder, Modifier.padding(bottom = UnderKeys)) }
+                        sleeveTracks(songs, keyPrefix = "liked", onPlay = playLiked)
                     }
                 }
                 Shelf.Kept -> {
                     val ready = keptShown
-                    val under = kept.values.filter { it.status == Downloads.Status.Keeping || it.status == Downloads.Status.Queued }
-                    if (kept.isEmpty()) item { Notice("Nothing kept yet", "Hold a song and choose Keep on this phone, or keep a whole playlist from its page. Kept songs play without a connection.") }
+                    if (noneKept) item { Notice("Nothing kept yet", "Hold a song and choose Keep on this phone, or keep a whole playlist from its page. Kept songs play without a connection.") }
                     else {
-                        if (under.isNotEmpty()) item {
-                            Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-                                Strapline("Keeping ${under.size}  ·  ${(under.sumOf { it.progress.toDouble() } / under.size * 100).toInt()}%")
+                        if (coming) item(key = "coming") {
+                            Box(Modifier.fillMaxWidth().padding(bottom = UnderKeys), contentAlignment = Alignment.Center) {
+                                val under = kept.value.values.filter { it.comingDown }
+                                if (under.isNotEmpty()) Strapline("Keeping ${under.size}  ·  ${(under.sumOf { it.progress.toDouble() } / under.size * 100).toInt()}%")
                             }
                         }
                         if (ready.isNotEmpty()) {
-                            item { PlayRow(ready) }
-                            item(key = "order:kept") { OrderKey(keptOrder, Modifier.padding(bottom = 18.dp)) }
-                            item { TrackList(ready, playContext = ready) }
+                            item(key = "play:kept") { PlayRow(ready, Modifier.padding(bottom = UnderKeys)) }
+                            item(key = "order:kept") { OrderKey(keptOrder, Modifier.padding(bottom = UnderKeys)) }
+                            sleeveTracks(ready, keyPrefix = "kept", onPlay = playKept)
                         }
                     }
                 }
-                Shelf.Phone -> phoneShelf(music, phoneOrder)
+                Shelf.Phone -> if (music != null) phoneShelf(music, phoneOrder, actions::play)
                 Shelf.Albums -> {
-                    if (albums.isEmpty()) item { Notice("No albums yet", "Save an album with the heart on its page.") }
+                    val shown = albumsShown
+                    if (shown.isEmpty()) item { Notice("No albums yet", "Save an album with the heart on its page.") }
                     else {
-                        item(key = "order:albums") { OrderKey(albumOrder, Modifier.padding(bottom = 6.dp)) }
-                        items(albumsShown.chunked(2)) { pair ->
-                            Row(Modifier.fillMaxWidth().padding(horizontal = Space.edge, vertical = 10.dp), horizontalArrangement = Arrangement.SpaceBetween) {
-                                pair.forEach { AlbumCard(it, onClick = { actions.open(it) }, width = 160.dp) }
-                                if (pair.size == 1) Spacer(Modifier.width(160.dp))
+                        item(key = "order:albums") { OrderKey(albumOrder, Modifier.padding(bottom = UnderKeys)) }
+                        items(shown.chunked(2), key = { "album:${it.first().id}" }, contentType = { "albums" }) { pair ->
+                            Row(Modifier.fillMaxWidth().padding(horizontal = Space.edge).padding(bottom = ShelfSpace.Between), horizontalArrangement = Arrangement.spacedBy(ShelfSpace.Between)) {
+                                pair.forEach { AlbumCard(it, onClick = { actions.open(it) }, width = halfPage()) }
                             }
                         }
                     }
                 }
                 Shelf.Artists -> {
-                    if (artists.isEmpty()) item { Notice("No artists yet", "Follow an artist from their page.") }
+                    val shown = artistsShown
+                    if (shown.isEmpty()) item { Notice("No artists yet", "Follow an artist from their page.") }
                     else {
-                        item(key = "order:artists") { OrderKey(artistOrder, Modifier.padding(bottom = 6.dp)) }
-                        items(artistsShown.chunked(2)) { pair ->
-                            Row(Modifier.fillMaxWidth().padding(horizontal = Space.edge, vertical = 10.dp), horizontalArrangement = Arrangement.SpaceBetween) {
-                                pair.forEach { ArtistCard(it, onClick = { actions.open(it) }, width = 140.dp) }
-                                if (pair.size == 1) Spacer(Modifier.width(140.dp))
+                        item(key = "order:artists") { OrderKey(artistOrder, Modifier.padding(bottom = UnderKeys)) }
+                        items(shown.chunked(2), key = { "artist:${it.first().id}" }, contentType = { "artists" }) { pair ->
+                            Row(Modifier.fillMaxWidth().padding(horizontal = Space.edge).padding(bottom = ShelfSpace.Between), horizontalArrangement = Arrangement.spacedBy(ShelfSpace.Between)) {
+                                pair.forEach { ArtistCard(it, onClick = { actions.open(it) }, width = halfPage()) }
                             }
                         }
                     }
                 }
-                Shelf.History -> {
-                    if (history.isEmpty()) item { Notice("Nothing played yet", "Songs you listen to past their first half-minute appear here.") }
-                    else {
-                        val byDay = history.groupBy { Instant.ofEpochMilli(it.at).atZone(ZoneId.systemDefault()).toLocalDate() }
-                        byDay.forEach { (day, plays) ->
-                            item(key = "d:$day") { Strapline(dayLabel(day), Modifier.padding(start = Space.edge, top = 28.dp, bottom = 10.dp)) }
-                            item(key = "p:$day") { TrackList(plays.map { it.track }, playContext = plays.map { it.track }) }
-                        }
-                    }
-                }
+                Shelf.History -> historyRows(days?.value)
             }
-            item(key = "colophon") { Colophon() }
+            if (shelf != Shelf.History || days?.value != null) item(key = "colophon") { Colophon() }
         }
-        if (naming) NameDialog("New playlist", "", onDone = { name -> naming = false; scope.launch { container.library.createPlaylist(name) } }, onDismiss = { naming = false })
+        if (naming) NameDialog("New playlist", "", hint = "Its name", onDone = { name -> naming = false; scope.launch { container.library.createPlaylist(name) } }, onDismiss = { naming = false })
         if (importing) ImportPane(onClose = { importing = false })
     }
 }
 
-/** A playlist on the Library's shelf, with what it's ordered by. */
-private class Shelved(val title: String, val added: Long, val modified: Long, val card: @Composable () -> Unit)
+/** A playlist on the Library's shelf, with what it's ordered by. [away]: none of it is on the phone, and there's no connection to fetch it. */
+@Immutable
+private data class Shelved(val folder: FolderPreview, val route: Route, val added: Long = 0, val modified: Long = 0, val away: Boolean = false)
+
+/** Two folders to a row, in the middle of it. */
+@Composable
+private fun FolderPair(one: Shelved, two: Shelved?) {
+    // On the page's lines, as every pair on every page is.
+    Row(Modifier.fillMaxWidth().padding(horizontal = Space.edge, vertical = 10.dp), horizontalArrangement = Arrangement.spacedBy(ShelfSpace.Between)) {
+        ShelvedFolder(one)
+        if (two != null) ShelvedFolder(two)
+    }
+}
+
+@Composable
+private fun ShelvedFolder(shelved: Shelved) = key(shelved.folder.key) {
+    val half = halfPage()
+    if (!shelved.away) FolderLink(shelved.folder, shelved.route, width = half)
+    else {
+        // Grey, and closed.
+        val keep = LocalActions.current.keep
+        Box {
+            FolderLink(shelved.folder, shelved.route, Modifier.graphicsLayer { alpha = 0.32f }, width = half)
+            Box(Modifier.matchParentSize().pointerInput(Unit) { detectTapGestures { keep.note("None of its songs are on this phone") } })
+        }
+    }
+}
+
+private val Downloads.Entry.comingDown get() = status == Downloads.Status.Keeping || status == Downloads.Status.Queued
 
 private fun dayLabel(day: LocalDate): String {
     val today = LocalDate.now()
@@ -306,58 +338,10 @@ private fun dayLabel(day: LocalDate): String {
     }
 }
 
-/** The same outline with the arrow of bringing in: playlists from a file or a link. [under] says how far one has got. */
+/** The keys over songs that are already on the phone: shuffle, play, add to the queue, set as on every page that has songs. */
 @Composable
-private fun ImportTile(under: String?, onClick: () -> Unit) {
-    Column(Modifier.width(168.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-        Box(
-            Modifier.size(168.dp, 144.dp).liquidGlass(Corners.Large, GlassWeight.Control, backdrop = null).quietClick(onClick),
-            contentAlignment = Alignment.Center,
-        ) {
-            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                app.aether.core.designsystem.component.Icon(Glyph.Download, size = 22.dp, color = Ink.Grey)
-                Spacer(Modifier.height(10.dp))
-                Txt("Import", Type.Aside, color = Ink.Grey)
-                if (under != null) {
-                    Spacer(Modifier.height(4.dp))
-                    Txt(under, Type.Meta, color = Ink.Dim)
-                }
-            }
-        }
-    }
-}
-
-/** An empty folder outline: makes a new playlist. */
-@Composable
-private fun NewTile(onClick: () -> Unit) {
-    Column(Modifier.width(168.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-        Box(
-            Modifier.size(168.dp, 144.dp).liquidGlass(Corners.Large, GlassWeight.Control, backdrop = null).quietClick(onClick),
-            contentAlignment = Alignment.Center,
-        ) {
-            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                app.aether.core.designsystem.component.Icon(Glyph.Plus, size = 22.dp, color = Ink.Grey)
-                Spacer(Modifier.height(10.dp))
-                Txt("New playlist", Type.Aside, color = Ink.Grey)
-            }
-        }
-    }
-}
-
-@Composable
-internal fun PlayRow(tracks: List<Track>, last: (@Composable () -> Unit)? = null) {
-    val actions = LocalActions.current
-    Row(Modifier.fillMaxWidth().padding(vertical = 12.dp), horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
-        GlassCircle(Glyph.Shuffle, "Shuffle", { actions.shuffle(tracks) }, size = 52.dp)
-        Spacer(Modifier.width(14.dp))
-        GlassButton("Play", onClick = { actions.play(tracks, 0) })
-        Spacer(Modifier.width(14.dp))
-        GlassCircle(Glyph.Plus, "Add to queue", { actions.playback.addToQueue(tracks) }, size = 52.dp)
-        last?.let {
-            Spacer(Modifier.width(14.dp))
-            it()
-        }
-    }
+internal fun PlayRow(tracks: List<Track>, modifier: Modifier = Modifier, last: (@Composable () -> Unit)? = null) {
+    Box(modifier.fillMaxWidth(), contentAlignment = Alignment.Center) { SleeveActions(tracks, saved = null, onSave = null, keepKey = false, last = last) }
 }
 
 /** The Liked songs folder's name among the folders, so its page knows the folder that was touched. */
@@ -377,27 +361,27 @@ fun LikedScreen() {
     // Shared with the Library's Songs: one list, one order.
     val ordering = rememberOrdering("liked", ListOrder.Songs)
     val shown = remember(liked, ordering.order) { liked.inOrder(ordering.order, OrderBy.Songs) }
-    val playback by container.playback.state.collectAsStateWithLifecycle()
+    val play: (Int) -> Unit = { i -> actions.play(shown, i) }
     val preview = folderPreview(LikedFolderKey)
-    val staged = rememberStagedRows()
+    val staged = rememberStagedRows(loaded != null)
     // Opened, synced: brought up to date with the account.
     LaunchedEffect(Unit) { container.playlistSync.refresh(app.aether.PlaylistSync.LIKED) }
     LazyColumn(Modifier.fillMaxSize(), state = rememberPageListState(), contentPadding = PaddingValues(bottom = 0.dp)) {
         item { BackLine() }
         item(key = "head") {
             // As it was when touched: the folder never reloads into something else on its page.
-            val files = preview?.files ?: liked.take(3).map { FolderFile(it.title, it.artwork) }
+            val files = preview?.files ?: remember(liked) { liked.take(3).map { FolderFile(it.title, it.artwork) } }
             SleeveHead("Liked songs", songCount(liked.size), preview?.artwork ?: liked.firstOrNull()?.artwork ?: Artwork.None, files) {
-                if (liked.isNotEmpty()) PlayRow(shown) { SyncKey(app.aether.PlaylistSync.LIKED, size = 52.dp) }
-                else SyncKey(app.aether.PlaylistSync.LIKED, size = 52.dp)
+                if (liked.isNotEmpty()) PlayRow(shown) { SyncKey(app.aether.PlaylistSync.LIKED) }
+                else SyncKey(app.aether.PlaylistSync.LIKED)
             }
         }
         val n = staged.value
         if (n <= 0 || loaded == null) return@LazyColumn
         if (liked.isEmpty()) item { Notice("No liked songs yet", "Tap the heart on Now Playing to keep a song here.") }
         else {
-            if (liked.size > 1) item(key = "order") { OrderKey(ordering, Modifier.padding(top = 10.dp, bottom = 30.dp)) }
-            sleeveTracks(shown.take(n), playing = playback.current?.id, isPlaying = playback.isPlaying, keyPrefix = "l") { i -> actions.play(shown, i) }
+            if (liked.size > 1) item(key = "order") { OrderKey(ordering, Modifier.padding(bottom = UnderKeys)) }
+            sleeveTracks(shown, keyPrefix = "l", count = n, onPlay = play)
         }
         if (n == Int.MAX_VALUE) item(key = "colophon") { Colophon() }
     }
@@ -405,7 +389,54 @@ fun LikedScreen() {
 
 @Composable
 fun HistoryScreen() {
-    LibraryScreen()
+    val days by rememberDays()
+    val staged = rememberStagedRows(days != null)
+    LazyColumn(Modifier.fillMaxSize(), state = rememberPageListState()) {
+        item { BackLine() }
+        item { Txt("History", Type.Monument, Modifier.fillMaxWidth(), align = androidx.compose.ui.text.style.TextAlign.Center) }
+        val n = staged.value
+        historyRows(days, count = n)
+        if (days != null && n == Int.MAX_VALUE) item { Colophon() }
+    }
+}
+
+/** What was listened to on one day, the last first. [play] plays the day from one of its songs. */
+private class Day(val date: LocalDate, val tracks: List<Track>, val play: (Int) -> Unit)
+
+/** The last songs listened to, by the day; null until they've been read. */
+@Composable
+private fun rememberDays(): State<List<Day>?> {
+    val library = LocalContainer.current.library
+    val actions = LocalActions.current
+    return remember(library, actions) {
+        library.history(200).map { plays ->
+            val zone = ZoneId.systemDefault()
+            plays.groupBy { Instant.ofEpochMilli(it.at).atZone(zone).toLocalDate() }.map { (date, of) ->
+                val tracks = of.map { it.track }
+                Day(date, tracks) { i -> actions.play(tracks, i) }
+            }
+        }.flowOn(Dispatchers.Default)
+    }.collectAsStateWithLifecycle(null)
+}
+
+/** [count] is how many songs may be made so far, for a page that's still arriving. */
+private fun LazyListScope.historyRows(days: List<Day>?, count: Int = Int.MAX_VALUE) {
+    days ?: return
+    if (days.isEmpty()) item { Notice("Nothing played yet", "Songs you listen to past their first half-minute appear here.") }
+    var left = count
+    val lengths = days.any { day -> day.tracks.any { it.durationMs != null } }
+    days.forEach { day ->
+        if (left <= 0) return
+        item(key = "d:${day.date}") { Strapline(dayLabel(day.date), Modifier.padding(start = Space.edge, top = 28.dp, bottom = 10.dp)) }
+        // The day is the list's name: the columns say what they are by themselves.
+        sleeveTracks(day.tracks, keyPrefix = "p:${day.date}", count = left, head = false, lengths = lengths, onPlay = day.play)
+        left -= day.tracks.size
+    }
+}
+
+/** A playlist's song and its place, while its songs are put in order. */
+private class EntryPlace(val entry: PlaylistEntry, override val index: Int) : Carried {
+    override val key = "e:${entry.entryId}"
 }
 
 /**
@@ -422,7 +453,7 @@ fun LocalPlaylistScreen(id: Long) {
     // starting from what the library last read, so the page has its songs and its keys on its first frame.
     val playlist by remember(id) { container.library.playlist(id) }.collectAsStateWithLifecycle(container.library.playlistNow(id))
     val entries by remember(id) { container.library.entries(id) }.collectAsStateWithLifecycle(container.library.entriesNow(id).orEmpty())
-    val playback by container.playback.state.collectAsStateWithLifecycle()
+    val haptics = LocalHaptics.current
     var renaming by remember { mutableStateOf(false) }
     var editing by remember { mutableStateOf(false) }
     var deleting by remember { mutableStateOf(false) }
@@ -432,7 +463,7 @@ fun LocalPlaylistScreen(id: Long) {
     val p = playlist
     val ordering = rememberOrdering("local:$id", ListOrder.OwnPlaylist, ListOrder.Own)
     val order = ordering.order
-    val own = entries.map { it.track }
+    val own = remember(entries) { entries.map { it.track } }
     // As the listener chose them to stand; Date added is when each came (its entry's number), newest first.
     val tracks = remember(entries, order) { entries.inOrder(order, OrderBy.songs({ it.track }, added = { it.entryId })).map { it.track } }
     // What the search finds: every word typed, somewhere in a song's name, its artists or its album.
@@ -441,17 +472,28 @@ fun LocalPlaylistScreen(id: Long) {
         if (words.isEmpty()) tracks
         else tracks.filter { t -> val hay = "${t.title} ${t.artistLine} ${t.album?.title.orEmpty()}".lowercase(); words.all { it in hay } }
     }
+    val play: (Int) -> Unit = { i -> actions.play(found, i) }
     // The folder that was touched stands open at once; the list is made a row a frame on the way, and
     // shows once the page has landed.
     val preview = folderPreview("folder:local:$id")
-    val staged = rememberStagedRows()
+    val staged = rememberStagedRows(p != null)
     // Opened, synced: brought up to date with the account.
     LaunchedEffect(id) { container.playlistSync.refresh(app.aether.PlaylistSync.playlist(id)) }
     Box(Modifier.fillMaxSize()) {
         // Searching, the page rises so the field stands near the top and what it finds has the room below,
         // with a screen's room at the foot to rise into however little is found.
         val list = rememberPageListState()
-        val rise = with(androidx.compose.ui.platform.LocalDensity.current) { 330.dp.toPx() }
+        val rise = with(LocalDensity.current) { 330.dp.toPx() }
+        // While its songs are put in order the list is the page's own: it follows the finger at once.
+        var working by remember(entries) { mutableStateOf(entries) }
+        val places = remember(working, editing) { if (editing) working.mapIndexed { i, e -> EntryPlace(e, i) } else emptyList() }
+        val status = with(LocalDensity.current) { WindowInsets.statusBarsIgnoringVisibility.getTop(this).toDp() }
+        val carry = rememberReorder(list, places, clear = PaddingValues(top = status + 64.dp, bottom = 168.dp)) { from, to ->
+            haptics.tick()
+            working = working.toMutableList().apply { add(to, removeAt(from)) }
+        }
+        // Back ends the arranging before it leaves the page.
+        BackHandler(enabled = editing) { editing = false }
         // And comes back down as the search closes, the page as it was.
         var risen by remember { mutableStateOf(false) }
         LaunchedEffect(searching) {
@@ -473,7 +515,7 @@ fun LocalPlaylistScreen(id: Long) {
             }
             item(key = "head") {
                 // As it was when touched: the folder never reloads into something else on its page.
-                val files = preview?.files ?: tracks.take(3).map { FolderFile(it.title, it.artwork) }
+                val files = preview?.files ?: remember(tracks) { tracks.take(3).map { FolderFile(it.title, it.artwork) } }
                 SleeveHead(p.title, songCount(entries.size), preview?.artwork ?: tracks.firstOrNull()?.artwork ?: Artwork.None, files) {
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
                         if (tracks.isNotEmpty()) {
@@ -484,11 +526,11 @@ fun LocalPlaylistScreen(id: Long) {
                                 onOpen = { searching = it; if (!it) query = "" },
                                 onQuery = { query = it },
                                 hint = "Search this playlist",
-                                modifier = Modifier.padding(horizontal = 24.dp),
+                                modifier = Modifier.padding(horizontal = Space.edge),
                             ) {
                                 SleeveActions(
                                     tracks, saved = null, onSave = null, keepKey = false,
-                                    third = { GlassCircle(Glyph.Search, "Search this playlist", { searching = true }, size = 50.dp) },
+                                    third = { GlassCircle(Glyph.Search, "Search this playlist", { searching = true }, size = HeadKey) },
                                     last = { SyncKey(app.aether.PlaylistSync.playlist(id)) },
                                 )
                             }
@@ -506,73 +548,46 @@ fun LocalPlaylistScreen(id: Long) {
             }
             val n = staged.value
             if (n <= 0) return@LazyColumn
-            if (entries.size > 1 && !editing && !searching) item(key = "order") { OrderKey(ordering, Modifier.padding(top = 10.dp, bottom = 30.dp)) }
+            if (entries.size > 1 && !editing && !searching) item(key = "order") { OrderKey(ordering, Modifier.padding(bottom = UnderKeys)) }
             if (entries.isEmpty()) item { Notice("No songs yet", "Hold a song anywhere and choose Add to playlist.") }
             if (searching && query.isNotBlank() && found.isEmpty()) item { Notice("Unavailable", "No song in this playlist matches \u201c${query.trim()}\u201d.") }
             if (!editing) {
-                sleeveTracks(found.take(n), playing = playback.current?.id, isPlaying = playback.isPlaying, keyPrefix = "t") { i -> actions.play(found, i) }
-            } else itemsIndexed(entries, key = { _, e -> e.entryId }) { i, e ->
-                // The row goes with the finger, read on the screen, and moves in the playlist once, where
-                // it's let go. Read on the moving row, each step was partly the row's own move: it went
-                // at half the finger's pace and shook, and jumped back at every step it was moved.
-                var dy by remember { mutableFloatStateOf(0f) }
-                var held by remember { mutableStateOf(false) }
-                var landingFrom by remember { mutableStateOf<Int?>(null) }
-                val index by rememberUpdatedState(i)
-                val count by rememberUpdatedState(entries.size)
-                var handleAt by remember { mutableStateOf<androidx.compose.ui.layout.LayoutCoordinates?>(null) }
-                // Moved in the playlist: it's in its new place now, with nothing left to make up.
-                SideEffect { if (landingFrom != null && landingFrom != i) { landingFrom = null; dy = 0f } }
-                Row(
-                    Modifier
-                        .fillMaxWidth()
-                        .zIndex(if (held || landingFrom != null) 1f else 0f)
-                        .padding(start = 24.dp, end = 8.dp)
-                        .graphicsLayer { translationY = dy },
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Box(Modifier.weight(1f)) { TrackRow(e.track, onClick = { actions.play(own, i) }, onLongClick = { actions.openMenu(e.track) }, trailing = {}) }
-                    IconAction(Glyph.Close, "Remove", { scope.launch { container.library.remove(id, e.entryId) } }, size = 13.dp)
-                    Box(
-                        Modifier
-                            .size(40.dp)
-                            .onGloballyPositioned { handleAt = it }
-                            .pointerInput(e.entryId) {
-                                awaitEachGesture {
-                                    val down = awaitFirstDown(requireUnconsumed = false)
-                                    down.consume()
-                                    val step = 62.dp.toPx()
-                                    held = true
-                                    var lastY = handleAt?.localToWindow(down.position)?.y ?: down.position.y
-                                    while (true) {
-                                        val change = awaitPointerEvent().changes.firstOrNull { it.id == down.id } ?: break
-                                        if (!change.pressed) break
-                                        change.consume()
-                                        val y = handleAt?.localToWindow(change.position)?.y ?: change.position.y
-                                        dy += y - lastY
-                                        lastY = y
-                                    }
-                                    held = false
-                                    val from = index
-                                    val to = (from + kotlin.math.round(dy / step).toInt()).coerceIn(0, count - 1)
-                                    if (to == from) {
-                                        scope.launch { androidx.compose.animation.core.animate(dy, 0f, animationSpec = Motion.snappy()) { v, _ -> dy = v } }
-                                    } else {
-                                        // Into the gap it was let go over; the playlist then takes it there.
-                                        dy = (to - from) * step
-                                        landingFrom = from
-                                        scope.launch { container.library.move(id, e.entryId, to) }
-                                    }
-                                }
-                            },
-                        contentAlignment = Alignment.Center,
-                    ) { Txt("≡", Type.Title, color = Ink.Dim) }
-                }
+                sleeveTracks(found, keyPrefix = "t", count = n, onPlay = play)
+            } else items(places, key = { it.key }) { place ->
+                val held = carry.held?.key == place.key
+                // Scrolled far enough to be let go of, the row takes its gesture with it: the move ends here.
+                if (held) DisposableEffect(Unit) { onDispose { carry.end(place.key, settle = false) } }
+                CarriedSong(
+                    place.entry.track,
+                    onPlay = { actions.play(working.map { it.track }, place.index) },
+                    editing = true,
+                    onRemove = { scope.launch { container.library.remove(id, place.entry.entryId) } },
+                    onStart = { if (carry.start(place.key)) haptics.strong() },
+                    onMove = carry::drag,
+                    onEnd = {
+                        carry.end(place.key)
+                        // The playlist hears of the move once, when the song is let go.
+                        val to = working.indexOfFirst { it.entryId == place.entry.entryId }
+                        if (to >= 0 && entries.getOrNull(to)?.entryId != place.entry.entryId) scope.launch { container.library.move(id, place.entry.entryId, to) }
+                    },
+                    modifier = Modifier.padding(horizontal = Space.edge)
+                        .then(if (held) Modifier.alpha(0f) else Modifier.animateItem(fadeInSpec = null, fadeOutSpec = null, placementSpec = Motion.fluid(0.35f, 0.9f, IntOffset.VisibilityThreshold))),
+                )
             }
             // The foot, once every row may be made.
             if (n != Int.MAX_VALUE) return@LazyColumn
             if (tracks.isNotEmpty()) item(key = "label") { SleeveLabel(tracks.first().artwork, p.title, "Kept by you", tracks) }
             item(key = "colophon") { Colophon() }
+        }
+        // The song in hand, over the list where the finger holds it.
+        carry.held?.let { place ->
+            CarriedSong(
+                place.entry.track,
+                onPlay = {},
+                editing = true,
+                lifted = { carry.lift.value },
+                modifier = Modifier.padding(horizontal = Space.edge).offset { IntOffset(0, carry.heldTop.roundToInt()) }.clearAndSetSemantics { },
+            )
         }
         if (p != null) PageMenu(
             entries = listOfNotNull(
@@ -583,7 +598,7 @@ fun LocalPlaylistScreen(id: Long) {
             ),
         )
         if (exporting && p != null) ExportPane(id, p.title, onClose = { exporting = false })
-        if (renaming && p != null) NameDialog("Rename", p.title, onDone = { name -> renaming = false; scope.launch { container.library.editPlaylist(id, name, p.description) } }, onDismiss = { renaming = false })
+        if (renaming && p != null) NameDialog("Rename", p.title, hint = p.title, onDone = { name -> renaming = false; scope.launch { container.library.editPlaylist(id, name, p.description) } }, onDismiss = { renaming = false })
         if (deleting && p != null) ConfirmDialog(
             title = "Delete \u201c${p.title}\u201d?",
             body = "The playlist goes for good. Its songs stay wherever else they are, and songs kept on this phone stay kept.",

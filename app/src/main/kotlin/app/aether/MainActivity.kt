@@ -11,6 +11,7 @@ import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.lifecycleScope
+import app.aether.core.designsystem.boot.BootFilm
 import app.aether.ui.AetherRoot
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -24,12 +25,15 @@ class MainActivity : ComponentActivity() {
             statusBarStyle = SystemBarStyle.dark(Color.TRANSPARENT),
             navigationBarStyle = SystemBarStyle.dark(Color.TRANSPARENT),
         )
+        // The boot film plays on a cold start only: not when the activity is recreated. What it's drawn with
+        // is made from here on, off the main thread, and Home's page asked for: the film is their time.
+        val coldStart = savedInstanceState == null && !booted
+        booted = true
+        if (coldStart) BootFilm.prepare(this)
         super.onCreate(savedInstanceState)
         val container = (application as AetherApp).container
         container.playback.connect()
-        // The boot film plays on a cold start only: not when the activity is recreated.
-        val coldStart = savedInstanceState == null && !booted
-        booted = true
+        if (coldStart && container.settings.onboarded.value) container.askHomeAhead()
         val systemReducesMotion = SystemSettings.Global.getFloat(contentResolver, SystemSettings.Global.ANIMATOR_DURATION_SCALE, 1f) == 0f
         // Debug builds only: `--es aether.preview welcome` shows the welcome again without touching
         // the listener's settings, so it can be looked at on a phone that has been through it;
@@ -40,8 +44,10 @@ class MainActivity : ComponentActivity() {
         if (debug && preview == "update") container.updates.checkNow(pretend = "0.0.1")
         if (debug && preview == "morph") previewMorph()
         if (debug) listeningCheck(intent)
-        // From the home-screen widget: the app opens on Now Playing.
-        if (intent?.getBooleanExtra(EXTRA_NOW_PLAYING, false) == true) NowPlayingAsked.value = true
+        // From the home-screen widget or the player's notification: the app opens on Now Playing. Not when Android
+        // makes the activity again, or it's come back to through Recents: the intent it first opened with comes too.
+        val asked = intent?.takeIf { savedInstanceState == null && it.flags and android.content.Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY == 0 }
+        if (asked?.getBooleanExtra(EXTRA_NOW_PLAYING, false) == true) NowPlayingAsked.value = true
         setContent { AetherRoot(container, playBoot = coldStart, systemReducesMotion = systemReducesMotion, previewWelcome = previewWelcome) }
         // Full screen (PODIUM's D-85): Android's bars hidden while the setting is on; a swipe from the
         // edge shows them for a moment. The pages keep the room the bars take, so nothing moves under
@@ -116,8 +122,8 @@ class MainActivity : ComponentActivity() {
             playback.seekTo(if (at < 0 && duration > 0) (duration + at).coerceAtLeast(0) else at.coerceAtLeast(0))
         }
         when (intent.getStringExtra("aether.play")) {
-            "on" -> if (!playback.state.value.isPlaying) playback.toggle()
-            "off" -> if (playback.state.value.isPlaying) playback.toggle()
+            "on" -> if (!playback.state.value.pausable) playback.toggle()
+            "off" -> if (playback.state.value.pausable) playback.toggle()
         }
     }
 
@@ -152,7 +158,7 @@ class MainActivity : ComponentActivity() {
     }
 
     companion object {
-        /** An intent's ask to open on Now Playing (the home-screen widget's). */
+        /** An intent's ask to open on Now Playing (the home-screen widget's, and the player's notification's). */
         const val EXTRA_NOW_PLAYING = "aether.nowplaying"
 
         /** Asked to open on Now Playing, and not yet: the Shell opens it once there's a song to show. */

@@ -74,6 +74,17 @@ Checked the way PODIUM checks a stream before the player gets it: the open-ended
 - No DRC (dynamic-range-compressed) variants were offered for the two songs checked; PODIUM's
   resolver excludes them when they appear.
 
+- In a repeat check from India, *Flashing Lights* returned no usable audio while the control
+  played. A later check of the same recording returned Opus with HTTP 206 at both ends.
+  A single failed check does not establish that a recording is unavailable.
+- Some guests are refused every stream, whatever the song, for as long as they last: 6 of 26 new guest
+  visitors on 2026-12-22, from India, each asked as `VISIONOS` for songs the others were served
+  (`player` answers OK with addresses, and every address answers 403). Mixing IPv4 and IPv6 between asking
+  and fetching makes no difference. AETHER kept one guest for six hours, so one of these left nothing
+  playing until the app was started again; a guest that's refused is now let go and the song asked for as a
+  new one, three in a walk. `./gradlew :sources:youtube:streamCheck -Pids=<id> -Pdiagnose=guests -Pcount=14`
+  asks as new guests in turn; on the phone, `--es aether.debug streamwhy --es aether.ids <id>` logs each request.
+
 ## 5. NewPipeExtractor (v0.26.5, the version both apps use)
 
 It covers YouTube Music **search** (songs, videos, albums, playlists, artists), streams, playlists,

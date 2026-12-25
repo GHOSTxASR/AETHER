@@ -24,7 +24,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -85,6 +84,10 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
+import app.aether.ui.common.SheetHead
+import app.aether.core.designsystem.component.CaptionName
+import app.aether.core.designsystem.component.MarkedLine
+import androidx.compose.foundation.layout.offset
 
 private const val FlightPx = 1080
 private const val SmallPx = 200
@@ -120,11 +123,14 @@ private val DiscSinks = 10.dp
 /** What's left of a song on its way in: it goes under the screen's foot. */
 private val DiscGone = 48.dp
 
-/** One song on its way into the phone. [flies]: it lifted off a cover. [ripples]: its arrival moves the screen. */
+/**
+ * One song on its way into the phone. [flies]: it lifted off a cover. [ripples]: its arrival moves the
+ * screen. [behind]: others stand at the foot before it, so it's in its place already, unseen.
+ */
 @Stable
-internal class Disc(val track: Track, val flies: Boolean, val ripples: Boolean, startX: Float) {
+internal class Disc(val track: Track, val flies: Boolean, val ripples: Boolean, startX: Float, behind: Boolean = false) {
     val flying = Glide(if (flies) 0f else 1f, rest = 0.0008f)
-    val sinking = Glide(if (flies) 0f else 1f)
+    val sinking = Glide(if (flies || behind) 0f else 1f)
     val place = Glide(startX)
     var from by mutableStateOf(Rect.Zero)
     var progress by mutableFloatStateOf(0f)
@@ -234,16 +240,24 @@ class KeepFlight(
             }
         }
         // What's coming down that no cover was lifted for: a playlist's songs, an album's, new ones picked up.
-        entries.values.filter { it.status == Downloads.Status.Queued || it.status == Downloads.Status.Keeping }.forEach { e ->
-            if (e.track.id in lifting || discs.any { it.track.id == e.track.id }) return@forEach
-            val disc = Disc(e.track, flies = false, ripples = false, slotX(activeCount(), activeCount() + 1))
+        // This runs each second while anything is, and a playlist can be hundreds of songs: each is looked up
+        // once, not among all the others, and only the one that will be seen rises.
+        val here = discs.mapTo(HashSet()) { it.track.id }
+        var standing = activeCount()
+        val fresh = entries.values.mapNotNull { e ->
+            if (e.status != Downloads.Status.Queued && e.status != Downloads.Status.Keeping) return@mapNotNull null
+            if (e.track.id in lifting || !here.add(e.track.id)) return@mapNotNull null
+            val behind = standing >= MostDiscs
+            val disc = Disc(e.track, flies = false, ripples = false, slotX(standing, standing + 1), behind)
+            standing++
             disc.seen = true
             disc.progress = e.progress
             val size = DiscSize.value * density
             disc.from = Rect(Offset((screen.width - size) / 2f, screen.height - size), Size(size, size))
-            discs += disc
-            scope.launch { disc.sinking.to(0f, RiseSpring) }
+            if (!behind) scope.launch { disc.sinking.to(0f, RiseSpring) }
+            disc
         }
+        if (fresh.isNotEmpty()) discs += fresh
         arrange()
     }
 
@@ -339,9 +353,10 @@ fun KeepOverlay(flight: KeepFlight) {
         }
         flight.word?.let { FootWords(it, flight) }
         val active = flight.discs.filterNot { it.leaving }
+        val standing = active.take(MostDiscs)
         flight.discs.forEach { d ->
-            if (d.leaving || active.indexOf(d) in 0 until MostDiscs) key(d) {
-                DiscView(d, width, height, pxPerDp, count = if (!d.leaving && active.indexOf(d) == 0 && active.size > 1) active.size else 0)
+            if (d.leaving || d in standing) key(d) {
+                DiscView(d, width, height, pxPerDp, count = if (d === standing.firstOrNull() && active.size > 1) active.size else 0)
             }
         }
         if (active.isNotEmpty()) {
@@ -450,19 +465,18 @@ fun KeepList(close: () -> Unit) {
         }
     }
     Column(Modifier.fillMaxSize()) {
-        Column(Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-            Txt("Coming down", Type.Display)
-            Spacer(Modifier.height(4.dp))
-            Strapline(songCount(going.size))
-        }
+        SheetHead("Coming down") { Strapline(songCount(going.size)) }
         LazyColumn(Modifier.fillMaxWidth().weight(1f).padding(horizontal = Space.edge)) {
             items(going, key = { it.track.id.value }) { e ->
                 Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    TreatedArtwork(e.track.artwork, ArtTreatment.Cover, Modifier.size(48.dp).clip(Corners.Small), sizeHintPx = 160)
+                    TreatedArtwork(e.track.artwork, ArtTreatment.Cover, Modifier.size(46.dp).clip(Corners.Small), sizeHintPx = 160, blank = true)
                     Spacer(Modifier.width(14.dp))
                     Column(Modifier.weight(1f)) {
-                        app.aether.core.designsystem.component.MarkedLine(e.track.title, e.track.explicit, Type.TitleSmall)
-                        Txt(if (e.status == Downloads.Status.Keeping) "${(e.progress * 100).toInt()}%" else "Waiting", Type.Meta, color = Ink.Grey, maxLines = 1)
+                        CaptionName(e.track.title)
+                        Row {
+                            MarkedLine(e.track.artistLine, e.track.explicit, Type.Meta, Modifier.weight(1f), color = Ink.Grey)
+                            Txt(if (e.status == Downloads.Status.Keeping) "${(e.progress * 100).toInt()}%" else "Waiting", Type.Meta, color = Ink.Grey, maxLines = 1, modifier = Modifier.padding(start = 12.dp))
+                        }
                         Spacer(Modifier.height(6.dp))
                         Canvas(Modifier.fillMaxWidth().height(2.dp)) {
                             val round = CornerRadius(size.height)
@@ -470,7 +484,8 @@ fun KeepList(close: () -> Unit) {
                             drawRoundRect(Ink.White, size = Size(size.width * e.progress.coerceIn(0f, 1f), size.height), cornerRadius = round)
                         }
                     }
-                    IconAction(Glyph.Close, "Stop ${e.track.title}", { container.downloads.forget(e.track.id) }, size = 14.dp, tint = Ink.Grey)
+                    // The cross itself on the page's line; what answers the finger is its full size.
+                    IconAction(Glyph.Close, "Stop ${e.track.title}", { container.downloads.forget(e.track.id) }, Modifier.offset(x = 17.dp), size = 14.dp, tint = Ink.Grey)
                 }
             }
         }

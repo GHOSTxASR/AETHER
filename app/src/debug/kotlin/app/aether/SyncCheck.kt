@@ -26,6 +26,14 @@ import kotlinx.coroutines.withTimeoutOrNull
  *   as it was and as it is: the heap's peak for each, and whether the samples and the analysis are the same.
  * - `--es aether.debug likecheck`: likes a song the account hasn't liked, then unlikes it. This phone's
  *   own Liked songs aren't touched.
+ * - `--es aether.debug installprofile`: the list of what to compile that an update goes with, made from this
+ *   very APK as the updater would (`update/InstallProfile`), left as `install.dm` in the app's own folder on
+ *   the phone, to be installed beside the APK it came from (docs/releasing.md).
+ * - `--es aether.debug streamwhy --es aether.ids <video id>`: why a song won't play here. Every request its
+ *   lookup makes, what each was answered, how long it took, and which internet (IPv4 or IPv6) it went over
+ *   beside the one its address was made out to. No addresses are written down.
+ * - `--es aether.debug searchwhy --es aether.query "<words>"`: the songs a search finds here, and whether their
+ *   albums' pages are the same for the listener and for a guest (a search wasn't: `SearchAsGuestTest`).
  */
 object SyncCheck {
     private const val TAG = "AetherSyncCheck"
@@ -54,12 +62,72 @@ object SyncCheck {
                     say("DONE analysis memory")
                 }.onFailure { say("FAIL threw $it") }
             }
+            "installprofile" -> container.scope.launch(Dispatchers.IO) {
+                runCatching {
+                    val list = app.aether.update.InstallProfile.of(context.applicationContext, java.io.File(context.applicationInfo.sourceDir))
+                        ?: return@runCatching say("FAIL no list made")
+                    java.io.File(context.getExternalFilesDir(null), "install.dm").writeBytes(list)
+                    say("DONE install profile (${list.size} bytes)")
+                }.onFailure { say("FAIL threw $it") }
+            }
+            "streamwhy" -> container.scope.launch(Dispatchers.IO) {
+                runCatching { streamWhy(container, intent.getStringExtra("aether.ids").orEmpty()) }.onFailure { say("FAIL threw $it") }
+            }
+            "searchwhy" -> container.scope.launch(Dispatchers.IO) {
+                runCatching { searchWhy(container, intent.getStringExtra("aether.query").orEmpty()) }.onFailure { say("FAIL threw $it") }
+            }
             "gonecheck" -> container.scope.launch(Dispatchers.IO) { runCatching { gone(container) }.onFailure { say("FAIL threw $it") } }
             "syncstate" -> container.scope.launch(Dispatchers.IO) {
                 runCatching { state(container, intent.getStringExtra("aether.ids").orEmpty(), intent.getStringExtra("aether.song").orEmpty()) }
                     .onFailure { say("FAIL threw $it") }
             }
         }
+    }
+
+    /** The songs a search finds, and their albums' pages asked for as the listener and as a guest: what's left out for either. */
+    private suspend fun searchWhy(container: Container, words: String) {
+        val here = java.util.Locale.getDefault()
+        fun source(session: () -> app.aether.ytmusic.WebSession?) = app.aether.sources.youtube.YouTubeSource(
+            app.aether.ytmusic.YouTubeMusic(language = { here.language }, region = { here.country }, session = session),
+            app.aether.sources.youtube.YouTubeStreamResolver(container.http, { here.country }),
+        )
+        val listener = source { container.account.cookies.value?.let(app.aether.ytmusic.WebSession::parse) }
+        val guest = source { null }
+        say("search for \"$words\" in ${here.language}-${here.country}, signed in: ${container.account.cookies.value != null}")
+        val songs = (listener.searchSongs(words) as? Outcome.Ok)?.value?.items.orEmpty()
+        songs.take(6).forEach { say("    ${it.title} / ${it.artistLine} ${it.id.key}") }
+        songs.mapNotNull { it.album?.id }.distinct().take(3).forEach { id ->
+            val pages = listOf("listener" to listener, "guest" to guest).map { (who, s) -> who to ((s.album(id) as? Outcome.Ok)?.value) }
+            say("album ${pages.firstNotNullOfOrNull { it.second }?.album?.title}: " + pages.joinToString { (who, p) -> "$who ${p?.tracks?.size} songs, ${p?.tracks?.count { !it.available }} greyed out" })
+            val theirs = pages[0].second?.tracks.orEmpty().associateBy { it.title }
+            pages[1].second?.tracks.orEmpty().filter { theirs[it.title]?.available != it.available }.forEach { say("    differs: ${it.title}, guest ${it.available}, listener ${theirs[it.title]?.available}") }
+        }
+        say("DONE search")
+    }
+
+    private suspend fun streamWhy(container: Container, ids: String) {
+        fun kind(address: String?) = if (address == null) "?" else if (':' in address) "IPv6" else "IPv4"
+        val watched = container.http.newBuilder().addNetworkInterceptor { chain ->
+            val request = chain.request()
+            val began = System.nanoTime()
+            val over = kind(chain.connection()?.socket()?.inetAddress?.hostAddress)
+            val response = chain.proceed(request)
+            val madeFor = request.url.queryParameter("ip")?.let { ", its address made for ${kind(it)}" }.orEmpty()
+            val what = request.url.host.substringAfter('.').ifEmpty { request.url.host } + request.url.encodedPath.take(24)
+            say("  ${request.header("X-Youtube-Client-Name") ?: "audio"} $what ${request.header("Range").orEmpty().take(24)}: ${response.code} over $over$madeFor, ${(System.nanoTime() - began) / 1_000_000} ms")
+            response
+        }.build()
+        for (id in ids.split(',').map(String::trim).filter(String::isNotEmpty)) {
+            // Asked as a guest, as the player asks, by a lookup of its own: nothing it learns is kept.
+            val resolver = app.aether.sources.youtube.YouTubeStreamResolver(watched, { java.util.Locale.getDefault().country })
+            val began = System.nanoTime()
+            val answer = when (val r = resolver.resolve(id)) {
+                is Outcome.Ok -> "serves ${r.value.codec} ${r.value.bitrateKbps} kbps"
+                is Outcome.Err -> r.error.toString()
+            }
+            say("$id: $answer, ${(System.nanoTime() - began) / 1_000_000} ms")
+        }
+        say("DONE stream")
     }
 
     private fun say(line: String) {

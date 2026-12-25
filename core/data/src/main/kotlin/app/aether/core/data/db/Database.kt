@@ -85,6 +85,7 @@ data class PlaylistSummary(
 interface LibraryDao {
     @Upsert suspend fun upsertTracks(rows: List<TrackRow>)
     @Query("SELECT * FROM track WHERE id = :id") suspend fun track(id: String): TrackRow?
+    @Query("SELECT * FROM track WHERE id IN (:ids)") suspend fun tracks(ids: List<String>): List<TrackRow>
 
     @Upsert suspend fun like(row: LikedRow)
     @Query("DELETE FROM liked WHERE id = :id") suspend fun unlike(id: String)
@@ -105,6 +106,9 @@ interface LibraryDao {
     @Upsert suspend fun save(row: SavedRow)
     @Query("DELETE FROM saved WHERE id = :id") suspend fun unsave(id: String)
     @Query("SELECT json FROM saved WHERE kind = :kind ORDER BY savedAt DESC") fun saved(kind: String): Flow<List<String>>
+    @Query("SELECT * FROM saved WHERE id IN (:ids)") suspend fun savedRows(ids: List<String>): List<SavedRow>
+    /** Something saved, as it now is; when it was saved stays as it was. */
+    @Query("UPDATE saved SET json = :json WHERE id = :id") suspend fun resave(id: String, json: String)
     @Query("SELECT EXISTS(SELECT 1 FROM saved WHERE id = :id)") fun isSaved(id: String): Flow<Boolean>
     @Query("SELECT id, savedAt FROM saved WHERE kind = :kind") fun savedTimes(kind: String): Flow<List<SavedTime>>
 
@@ -136,6 +140,15 @@ interface PlaylistDao {
     )
     fun playlists(): Flow<List<PlaylistSummary>>
     @Query("SELECT * FROM playlist WHERE id = :id") fun playlist(id: Long): Flow<PlaylistRow?>
+    @Query("SELECT COUNT(*) FROM playlist_entry WHERE playlistId = :id") suspend fun count(id: Long): Int
+    /** A playlist's first songs, the rest of it left unread. */
+    @Query(
+        "SELECT t.json FROM (SELECT trackId, position FROM playlist_entry WHERE playlistId = :id ORDER BY position LIMIT :limit) e " +
+            "JOIN track t ON t.id = e.trackId ORDER BY e.position",
+    )
+    suspend fun first(id: Long, limit: Int): List<String>
+    /** Which songs a playlist holds, in order, by their ids alone. */
+    @Query("SELECT trackId FROM playlist_entry WHERE playlistId = :id ORDER BY position") fun songs(id: Long): Flow<List<String>>
     @Query("SELECT COALESCE(MAX(position), 0) FROM playlist") suspend fun lastPosition(): Int
 
     @Insert suspend fun insertEntries(rows: List<PlaylistEntryRow>)

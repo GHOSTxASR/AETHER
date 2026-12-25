@@ -10,8 +10,10 @@
 - **Welcome water**: "Dark Rippling Water with Subtle Light Reflections", Pexels video 27700444, under
   the Pexels License (free to use and modify, no attribution required); graded, slowed and looped
   for AETHER as `app/src/main/res/raw/welcome_water.mp4`.
-- **Statue photographs** behind Listen: eleven photographs from Wikimedia Commons, some CC BY-SA, listed with their
+- **Statue photographs** (behind Listen to 3.1.1): eleven photographs from Wikimedia Commons, some CC BY-SA, listed with their
   photographers and licences in `STATUE_PHOTOS.md`; cropped, relit and made black and white.
+- **The cub on Listen**: a film generated for AETHER with Google Gemini; steadied, cropped, graded and looped as
+  `app/src/main/res/raw/listen_panther.mp4`, with its first frame as `drawable-nodpi/art_panther.webp`.
 - **Mood and genre photographs**: 53 Pexels photographs under the Pexels License, reduced and made black
   and white; listed in `MOOD_PHOTOS.md`.
 - **Artist and album art lookup** (`sources/apple`): after BitChord's `AppleArtistArt.kt` and `AppleCatalogue.kt`

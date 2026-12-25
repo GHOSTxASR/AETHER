@@ -7,6 +7,10 @@ import androidx.compose.foundation.layout.navigationBarsIgnoringVisibility
 import androidx.compose.foundation.layout.statusBarsIgnoringVisibility
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.mandatorySystemGestures
+import androidx.compose.foundation.layout.union
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
@@ -88,6 +92,8 @@ import kotlin.random.Random
 import app.aether.core.designsystem.component.GlassPill
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import app.aether.ui.player.splitTitle
+import app.aether.core.designsystem.theme.Space
 
 /** The song's words, as the lyrics view finds them ([wordsFor]), asked again when the consent changes. */
 @Composable
@@ -176,10 +182,12 @@ fun LyricsStage(track: Track, pane: DragState, following: androidx.compose.runti
             }
             is Words.Silent -> Quiet(words.title, words.body, Modifier.align(Alignment.Center))
         }
-        Column(Modifier.align(Alignment.TopCenter).windowInsetsPadding(WindowInsets.statusBarsIgnoringVisibility).padding(top = 2.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+        val handleInsets = WindowInsets.statusBarsIgnoringVisibility.union(WindowInsets.mandatorySystemGestures).only(WindowInsetsSides.Top)
+        Column(Modifier.align(Alignment.TopCenter).windowInsetsPadding(handleInsets).padding(top = 2.dp), horizontalAlignment = Alignment.CenterHorizontally) {
             Grabber(pane, touchHeight = 22.dp)
             Spacer(Modifier.height(8.dp))
-            Txt(track.title, Type.Label, color = Ink.Grey, upper = true, maxLines = 1, modifier = Modifier.padding(horizontal = 96.dp))
+            // The song's own name, as Now Playing sets it: what qualifies it was only ever cut off here.
+            Txt(remember(track.title) { splitTitle(track.title).first }, Type.Label, color = Ink.Grey, upper = true, maxLines = 1, modifier = Modifier.padding(horizontal = 96.dp))
         }
         // Words in another script can be read in Latin letters as well: the key says so, and is lit when they are.
         if (readable) {
@@ -188,7 +196,7 @@ fun LyricsStage(track: Track, pane: DragState, following: androidx.compose.runti
                 onClick = { container.settings.setRomanise(!romanise) },
                 lit = romanise,
                 small = true,
-                modifier = Modifier.align(Alignment.TopEnd).windowInsetsPadding(WindowInsets.statusBarsIgnoringVisibility).padding(top = 12.dp, end = 16.dp),
+                modifier = Modifier.align(Alignment.TopEnd).windowInsetsPadding(WindowInsets.statusBarsIgnoringVisibility).padding(top = 12.dp, end = Space.edge),
             )
         }
         val credit = when (words) {

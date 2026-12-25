@@ -31,6 +31,7 @@ import app.aether.player.audio.OutputRoute
 import app.aether.player.audio.ReplayGainProcessor
 import app.aether.player.audio.ReplayGainUtil
 import app.aether.player.audio.bitperfect.BitPerfectOutput
+import app.aether.player.automix.StartLag
 import app.aether.player.automix.TransitionFilterProcessor
 import app.aether.player.automix.TransitionFilters
 import androidx.media3.exoplayer.ExoPlayer
@@ -47,7 +48,6 @@ import app.aether.core.model.PlayRecorder
 import app.aether.core.model.QueueStore
 import app.aether.core.model.RepeatMode
 import app.aether.core.model.SavedQueue
-import app.aether.core.model.SourceError
 import app.aether.core.model.Stream
 import app.aether.core.model.StreamPurpose
 import app.aether.core.model.Track
@@ -66,8 +66,8 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.yield
 import okhttp3.OkHttpClient
-import java.io.IOException
 import android.os.Build
 import android.os.Bundle
 
@@ -186,8 +186,7 @@ class PlaybackService : MediaLibraryService() {
     private val watcher = Watcher()
     private var session: MediaLibrarySession? = null
     private var saveJob: Job? = null
-    /** The song last recovered, how many times in a row, and when last. */
-    private var retried: Triple<String, Int, Long>? = null
+    private val recovery = PlaybackRecovery()
     private var counted: String? = null
 
     /** What the bit-perfect output (BitChord's) last said: the DAC and whether a song is going to it untouched. */
@@ -297,7 +296,11 @@ class PlaybackService : MediaLibraryService() {
             }
         }
         scope.launch { env.lateCopies.collect(::carryOver) }
-        scope.launch { restore() }
+        scope.launch {
+            restore()
+            restored = true
+            publishWidget()
+        }
         scope.launch { countPlays() }
     }
 
@@ -491,6 +494,16 @@ class PlaybackService : MediaLibraryService() {
             // The sleep timer due at this song's end: Automix fades it out instead of mixing (BitChord's).
             sleepAfterTrack = { SleepTimer.afterTrack.value },
             onSleptAfterTrack = { SleepTimer.cancel() },
+            // Where each song is really being heard, and how late one is after it's started: the next song
+            // comes in on the beat, not when the output gets round to it.
+            heardBy = { player -> listOfNotNull(active, spare).firstOrNull { it.player === player }?.filter?.heard },
+            output = { output.name },
+            startLag = getSharedPreferences("aether_automix", MODE_PRIVATE).let { kept ->
+                StartLag(
+                    load = { output -> kept.getFloat("start_$output", Float.NaN).toDouble().takeIf { it.isFinite() } },
+                    save = { output, ms -> kept.edit().putFloat("start_$output", ms.toFloat()).apply() },
+                )
+            },
         )
         automix.start()
     }
@@ -624,7 +637,7 @@ class PlaybackService : MediaLibraryService() {
     }
 
     private fun songChanged(item: MediaItem?) {
-        retried = null
+        recovery.reset()
         if (pendingCopy?.value != item?.mediaId) pendingCopy = null
         saveSoon()
         topUp()
@@ -720,8 +733,26 @@ class PlaybackService : MediaLibraryService() {
         player.prepare()
     }
 
+    /**
+     * The queue's songs as last read out of the player; null once it has changed. Each is unpacked from its
+     * item, and the queue is saved every few seconds while it plays: a long one was unpacked every time.
+     */
+    private var queued: List<Track>? = null
+
+    /** Reads the queue a few songs at a time, letting the screen draw in between. Called off if the queue changes. */
+    private suspend fun readQueue() {
+        if (queued != null) return
+        val songs = ArrayList<Track>(player.mediaItemCount)
+        var i = 0
+        while (i < player.mediaItemCount) {
+            player.getMediaItemAt(i).toTrack()?.let { songs += it }
+            if (++i % SongsAtOnce == 0) yield()
+        }
+        queued = songs
+    }
+
     private fun snapshot(): SavedQueue = SavedQueue(
-        tracks = (0 until player.mediaItemCount).mapNotNull { player.getMediaItemAt(it).toTrack() },
+        tracks = queued ?: (0 until player.mediaItemCount).mapNotNull { player.getMediaItemAt(it).toTrack() }.also { queued = it },
         index = player.currentMediaItemIndex.coerceAtLeast(0),
         positionMs = speaker.currentPosition.coerceAtLeast(0),
         shuffle = player.shuffleModeEnabled,
@@ -736,6 +767,7 @@ class PlaybackService : MediaLibraryService() {
         saveJob?.cancel()
         saveJob = scope.launch {
             delay(600)
+            readQueue()
             val q = snapshot()
             withContext(Dispatchers.IO + NonCancellable) { runCatching { env.queueStore.save(q) } }
         }
@@ -743,6 +775,9 @@ class PlaybackService : MediaLibraryService() {
 
     /** What the widgets last showed, so they're only redrawn when it changes. */
     private var widgetShown: WidgetState? = null
+
+    /** The queue a cold start puts back is back, or there was none: an empty player means nothing's there. */
+    private var restored = false
 
     /**
      * The widgets' state, as the session's player has it (a TV's, while one plays): saved, and the widgets
@@ -760,7 +795,7 @@ class PlaybackService : MediaLibraryService() {
             hasNext = p.hasNextMediaItem(),
             nextArtwork = p.nextMediaItemIndex.takeIf { it != C.INDEX_UNSET }?.let { p.getMediaItemAt(it).toTrack()?.artwork?.url(WidgetState.ART_PX) },
         )
-        if (state == widgetShown) return
+        if (!WidgetState.worthTelling(widgetShown, state, restored)) return
         widgetShown = state
         WidgetState.save(this, state)
         env.widgetsChanged()
@@ -781,6 +816,7 @@ class PlaybackService : MediaLibraryService() {
             publishWidget()
             // The session's player: a song heard on a TV counts the same.
             val heard = speaker
+            if (player.isPlaying) recovery.progress(player.currentPosition)
             if (!heard.isPlaying) continue
             val item = player.currentMediaItem ?: continue
             val key = "${player.currentMediaItemIndex}|${item.mediaId}"
@@ -795,6 +831,7 @@ class PlaybackService : MediaLibraryService() {
 
     private inner class Watcher : Player.Listener {
         override fun onTimelineChanged(timeline: androidx.media3.common.Timeline, reason: Int) {
+            if (reason == Player.TIMELINE_CHANGE_REASON_PLAYLIST_CHANGED) queued = null
             saveSoon()
             publishWidget()
             cast.onLocalQueueChanged()
@@ -846,18 +883,18 @@ class PlaybackService : MediaLibraryService() {
 
         override fun onPlayerError(error: PlaybackException) {
             val item = player.currentMediaItem ?: return
-            // A song that fails, however it fails, is asked for afresh from where it stopped, twice at
-            // most in a row: a copy from one of the listener's sources gives way to the song's own
-            // stream, and a stream of its own that stopped being served (or never was) is resolved
-            // again, from another of YouTube's apps or formats. Only then is the failure the listener's
-            // to see. A song that plays a while before failing again starts over.
-            val now = SystemClock.elapsedRealtime()
-            val last = retried?.takeIf { it.first == item.mediaId && now - it.third < RecoveryWindowMs }
-            val attempts = last?.second ?: 0
-            if (attempts >= MaxRecoveries) return
-            retried = Triple(item.mediaId, attempts + 1, now)
-            Log.w("AETHER", "playback failed (${error.errorCodeName}); recovering ${item.mediaId}, attempt ${attempts + 1}", error)
-            env.invalidate(MediaId(item.mediaId))
+            // Lookup already owns its retry budget. Never mark a format bad before opening it.
+            val lookup = generateSequence<Throwable>(error) { it.cause }.filterIsInstance<StreamLookupFailure>().firstOrNull()
+            if (lookup != null) {
+                Log.w("AETHER", "Stream lookup ended: " + lookup.error.javaClass.simpleName)
+                return
+            }
+            val attempt = recovery.failed(player.currentPosition) ?: return
+            Log.w("AETHER", "Audio read failed (${error.errorCodeName}), recovery $attempt")
+            // A transport outage says nothing about the selected encoding.
+            if (error.errorCode != PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED &&
+                error.errorCode != PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT
+            ) env.invalidate(MediaId(item.mediaId))
             val at = player.currentPosition
             player.seekTo(player.currentMediaItemIndex, at)
             // The listener's play or pause is kept as it was.
@@ -904,7 +941,7 @@ internal class Resolver(private val env: PlaybackEnvironment, private val purpos
         val outcome = runBlocking { env.stream(id, purpose) }
         val stream = when (outcome) {
             is Outcome.Ok -> outcome.value
-            is Outcome.Err -> throw IOException(describe(outcome.error))
+            is Outcome.Err -> throw StreamLookupFailure(outcome.error)
         }
         return dataSpec.buildUpon()
             .setUri(stream.url)
@@ -912,23 +949,13 @@ internal class Resolver(private val env: PlaybackEnvironment, private val purpos
             .setKey(stream.cacheKey)
             .build()
     }
-
-    private fun describe(error: SourceError): String = when (error) {
-        SourceError.Offline -> "You're offline"
-        SourceError.Network -> "The connection dropped"
-        is SourceError.RateLimited -> "The music service is busy"
-        is SourceError.NotFound -> "This song is no longer available"
-        is SourceError.NotPlayable -> "This song can't play right now"
-        else -> "This song couldn't be loaded"
-    }
 }
-
-/** A failing song is recovered at most this many times in a row, a run ending once it has played this long. */
-private const val MaxRecoveries = 2
-private const val RecoveryWindowMs = 60_000L
 
 /** Songs kept waiting after the one playing (BitChord's `MAX_QUEUED_AUTOPLAY`). */
 private const val SuggestAhead = 10
+
+/** How many of the queue's songs are read out of the player before the screen may draw again: about a millisecond's worth. */
+private const val SongsAtOnce = 24
 
 /** Music, as the players play it. */
 private val Music: AudioAttributes = AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MUSIC).build()

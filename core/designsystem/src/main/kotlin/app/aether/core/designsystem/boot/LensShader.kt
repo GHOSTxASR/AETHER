@@ -3,7 +3,10 @@ package app.aether.core.designsystem.boot
 /**
  * The export's REFRACT and GRADE passes as one AGSL pass. Left out: the eight motion-blur
  * subframes and the bloom chain (a phone draws one frame at a time), and mip-level defocus (runtime
- * shaders sample without mips). Added: pixels the oil doesn't reach skip the per-wavelength loop.
+ * shaders sample without mips). Added, so that it keeps up with a 90 Hz screen: only what the oil
+ * reaches is drawn at all (beyond it the floor is black); a pixel is split into as many wavelengths as
+ * its own spectrum is wide (one, where that's narrower than the pixel); and the eye's answer to each
+ * wavelength is read from a strip made beforehand ([spectrum]) instead of worked out every time.
  */
 internal const val LENS_SHADER = """
 uniform float2 res;
@@ -22,6 +25,8 @@ uniform float dispersion;
 uniform float knee;
 uniform float slopeCap;
 uniform float samples;
+uniform shader spectrumStrip;
+uniform float pxPerUnit;
 uniform float reflectAmt;
 uniform float softbox;
 uniform float walls;
@@ -92,18 +97,8 @@ float rippleHeight(float2 p) {
 
 float heightAt(float2 p) { return domeHeight(p) + rippleHeight(p); }
 
-float gauss2(float x, float mu, float s1, float s2) {
-    float t = (x - mu) / (x < mu ? s1 : s2);
-    return exp(-0.5 * t * t);
-}
-
-float3 response(float lambda) {
-    float l = lambda * 1000.0;
-    float X = 1.056 * gauss2(l, 599.8, 37.9, 31.0) + 0.362 * gauss2(l, 442.0, 16.0, 26.7) - 0.065 * gauss2(l, 501.1, 20.4, 26.2);
-    float Y = 0.821 * gauss2(l, 568.8, 46.9, 40.5) + 0.286 * gauss2(l, 530.9, 16.3, 31.1);
-    float Z = 1.217 * gauss2(l, 437.0, 11.8, 36.0) + 0.681 * gauss2(l, 459.0, 26.0, 13.8);
-    return float3x3(3.2406, -0.9689, 0.0557, -1.5372, 1.8758, -0.2040, -0.4986, 0.0415, 1.0570) * float3(X, Y, Z);
-}
+// The light of a wavelength, [at] its place from 0.38 to 0.72 microns.
+float3 response(float at) { return float3(spectrumStrip.eval(float2(at * 255.0 + 0.5, 0.5)).rgb); }
 
 float3 studio(float3 r) {
     if (r.z <= 0.0) { return float3(0.0); }
@@ -193,7 +188,8 @@ half4 main(float2 fragCoord) {
 
     float r0 = pow((ior - 1.0) / (ior + 1.0), 2.0);
     // Far from the oil the ray goes straight through: one sample, no spectrum.
-    if (dome.x <= 0.0 || footprint(p - domeCenter) > 1.0 + (wave.w + 3.0 * wave.y + 0.05) / max(dome.x, 0.0001)) {
+    float beyond = wave.x > 0.0 ? wave.w + 3.0 * wave.y + 0.05 : 0.02;
+    if (dome.x <= 0.0 || footprint(p - domeCenter) > 1.0 + beyond / max(dome.x, 0.0001)) {
         float3 flatCol = mix(floorCol, ink, floorInk(p) * litAt(p)) * (1.0 - r0);
         return half4(half3(grade(flatCol, uv)), 1.0);
     }
@@ -212,22 +208,33 @@ half4 main(float2 fragCoord) {
     float k2 = knee * knee;
     float localDispersion = dispersion * (k2 > 0.0 ? g2 / (g2 + k2) : 1.0);
 
-    float jitter = noise2(fragCoord + seed * 17.0);
-    float3 sum = float3(0.0);
-    float3 norm = float3(0.0);
-    for (int i = 0; i < 12; i++) {
-        if (float(i) >= samples) { break; }
-        float lambda = mix(0.38, 0.72, (float(i) + jitter) / samples);
-        float3 w = response(lambda);
-        float3 T = refract(V, N, 1.0 / indexAt(ior, lambda, localDispersion));
+    // How far apart red and violet land, in pixels: the spread of the index over the spectrum, by the slope.
+    float spread = 0.0102 * localDispersion * sqrt(g2) * (z + depth) * pxPerUnit;
+    float3 col;
+    if (spread < 0.4) {
+        float3 T = refract(V, N, 1.0 / ior);
         float2 q = p + T.xy * (z + depth) / max(-T.z, 0.001);
-        sum += w * mix(floorCol, ink, floorInk(q) * litAt(q));
-        norm += w;
+        col = mix(floorCol, ink, floorInk(q) * litAt(q));
+    } else {
+        float count = spread < 2.5 ? min(4.0, samples) : samples;
+        float jitter = noise2(fragCoord + seed * 17.0);
+        float3 sum = float3(0.0);
+        float3 norm = float3(0.0);
+        for (int i = 0; i < 12; i++) {
+            if (float(i) >= count) { break; }
+            float at = (float(i) + jitter) / count;
+            float lambda = mix(0.38, 0.72, at);
+            float3 w = response(at);
+            float3 T = refract(V, N, 1.0 / indexAt(ior, lambda, localDispersion));
+            float2 q = p + T.xy * (z + depth) / max(-T.z, 0.001);
+            sum += w * mix(floorCol, ink, floorInk(q) * litAt(q));
+            norm += w;
+        }
+        col = sum / norm;
+        float lum = dot(col, float3(0.2126, 0.7152, 0.0722));
+        float lowest = min(col.r, min(col.g, col.b));
+        if (lowest < 0.0) { col = lum > 0.0 ? mix(float3(lum), col, lum / (lum - lowest)) : float3(0.0); }
     }
-    float3 col = sum / norm;
-    float lum = dot(col, float3(0.2126, 0.7152, 0.0722));
-    float lowest = min(col.r, min(col.g, col.b));
-    if (lowest < 0.0) { col = lum > 0.0 ? mix(float3(lum), col, lum / (lum - lowest)) : float3(0.0); }
 
     float cosI = clamp(N.z, 0.0, 1.0);
     float F = r0 + (1.0 - r0) * pow(1.0 - cosI, 5.0);

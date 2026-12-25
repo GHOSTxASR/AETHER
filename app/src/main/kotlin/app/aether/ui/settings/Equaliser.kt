@@ -82,6 +82,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlin.math.abs
 import kotlin.math.min
+import androidx.compose.foundation.layout.offset
 
 private const val BandKey = "band"
 private const val BandIndex = 2
@@ -261,7 +262,7 @@ private fun ProfileRow(profile: EqProfile, chosen: Boolean, onRemove: (() -> Uni
             Txt(profile.name, Type.TitleSmall, maxLines = 1)
             profile.detail?.let { Txt(it, Type.Meta, color = Ink.Grey, maxLines = 1) }
         }
-        if (onRemove != null) IconAction(Glyph.Trash, "Remove ${profile.name}", onRemove, size = 15.dp, tint = Ink.Grey)
+        if (onRemove != null) IconAction(Glyph.Trash, "Remove ${profile.name}", onRemove, Modifier.offset(x = if (chosen) 0.dp else 16.dp), size = 15.dp, tint = Ink.Grey)
         if (chosen) {
             Spacer(Modifier.width(10.dp))
             Icon(Glyph.Check, size = 16.dp, color = Ink.White)

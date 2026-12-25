@@ -1,10 +1,12 @@
 package app.aether.ui
 
 import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
@@ -18,6 +20,7 @@ import app.aether.core.model.MediaId
 import kotlin.math.abs
 
 /** Every place in AETHER. Keys keep each place's scroll and state while it's in a stack. */
+@Immutable
 sealed interface Route {
     val key: String
 
@@ -34,6 +37,8 @@ sealed interface Route {
     data class Browse(val destination: Destination, val title: String?) : Route { override val key = "browse:${destination.key}:${destination.params}" }
     data object Charts : Route { override val key = "charts" }
     data object Moods : Route { override val key = "moods" }
+    data object Mixes : Route { override val key = "mixes" }
+    data object Sound : Route { override val key = "sound" }
     data object Settings : Route { override val key = "settings" }
     data object Equaliser : Route { override val key = "equaliser" }
 
@@ -111,6 +116,9 @@ class PageEntry internal constructor(val route: Route, val id: Long, phase: Page
     /** The page's own list, so a drag on a page that's leaving can scroll the page coming back under it. */
     internal var list: LazyListState? = null
 
+    /** What the page does when its room is chosen again and it's at its top already (Discover opens its field). */
+    internal var again: (() -> Unit)? = null
+
     /** A finger on it while it leaves: it goes once the finger does, so a drag it hands on never stops part way. */
     internal var held by mutableStateOf(false)
 }
@@ -141,13 +149,31 @@ class RoomRail(first: Tab) {
         return if (slot == Off) 1f else slot - at.value
     }
 
-    /** Whether any of [tab] can be seen. */
-    fun showing(tab: Tab): Boolean = abs(offset(tab)) < 1f
+    /**
+     * The room a finger has just come down for. A room out of sight has given its drawings and its
+     * pictures back to Android, and making them again takes longer than a frame: asked for in the first
+     * steps of the slide, it was the stumble at the start of every change of room. So it's put in its
+     * place beside the screen while the finger is still on the bar and nothing is moving, and by the
+     * time it's let go the room is there.
+     */
+    var expected by mutableStateOf<Tab?>(null)
+        private set
+
+    /** A finger is on [tab] (or, null, has left the bar without choosing). */
+    fun expect(tab: Tab?) {
+        expected = tab
+    }
+
+    /** Whether any of [tab] can be seen, or is about to be. */
+    fun showing(tab: Tab): Boolean = expected == tab || abs(offset(tab)) < 1f
 
     /** Takes the screen to [to]; or, with [animate] off, simply puts it there. */
     suspend fun go(to: Tab, animate: Boolean) {
         val from = heading
         heading = to
+        // Held in place until it has arrived: exactly one screen away, it isn't in sight yet, and let go
+        // for a frame it would lose all that was made ready.
+        expected = to
         val here = at.value
         // What can't be seen any more comes off the rail.
         slots.forEach { if (it.floatValue != Off && abs(it.floatValue - here) >= 1f) it.floatValue = Off }
@@ -159,7 +185,11 @@ class RoomRail(first: Tab) {
             val edge = if (direction > 0f) on.maxOrNull() else on.minOrNull()
             slot.floatValue = (edge ?: here) + direction
         }
-        if (animate) at.to(slot.floatValue, Spring) else at.snap(slot.floatValue)
+        try {
+            if (animate) at.to(slot.floatValue, Spring) else at.snap(slot.floatValue)
+        } finally {
+            if (expected == to) expected = null
+        }
         slots.forEachIndexed { i, s -> if (i != to.ordinal) s.floatValue = Off }
     }
 
@@ -189,6 +219,10 @@ class Navigator {
      */
     private val settings = PageEntry(Route.Settings, nextId++, PagePhase.Kept)
     private val settingsRoom = Tab.Library
+
+    /** How many times the room you're in has been chosen with its first page on show: each time, that page goes to its top. */
+    var again by mutableIntStateOf(0)
+        private set
 
     /** Once true, what's kept is made. */
     var keepsMade by mutableStateOf(false)
@@ -275,7 +309,7 @@ class Navigator {
         if (stack.size > 1) {
             leave(stack.removeAt(stack.lastIndex))
             while (stack.size > 1) stack.removeAt(stack.lastIndex).let { if (it === settings) it.phase = PagePhase.Kept }
-        }
+        } else again++
     }
 
     private fun leave(page: PageEntry) {

@@ -26,8 +26,9 @@ class YouTubeMusic(
     private val session: () -> WebSession? = { null },
     onBehalfOf: () -> String? = { null },
     transport: HttpTransport = UrlConnectionTransport(),
+    now: () -> Long = System::currentTimeMillis,
 ) {
-    private val client = YouTubeMusicClient(transport, userAgent, session, language, region, onBehalfOf = onBehalfOf)
+    private val client = YouTubeMusicClient(transport, userAgent, session, language, region, now, onBehalfOf)
     private val parser = YouTubeMusicParser
 
     /** Whether the listener's own session is asked with: what YouTube Music offers only signed in (a song's other version). */
@@ -97,7 +98,7 @@ class YouTubeMusic(
 
     // --- Search ---------------------------------------------------------------------------------------
 
-    /** Everything that matches, or only what a [filter] from an earlier answer keeps (Songs, Albums…). */
+    /** Everything that matches, or only what a [filter] from an earlier answer keeps (Songs, Albums…). Asked as a guest ([YouTubeMusicClient.search]). */
     suspend fun search(query: String, filter: SearchFilter? = null): YtResult<SearchPage> =
         client.search(query, filter?.params).map(parser::search).map { it.copy(items = timed(it.items)) }
 

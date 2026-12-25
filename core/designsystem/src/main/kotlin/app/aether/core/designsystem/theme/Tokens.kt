@@ -21,7 +21,7 @@ object Ink {
     val Grey = Color(0xFF9A9A9A)
 
     /** Tertiary type: timestamps, counts, straplines. */
-    val Dim = Color(0xFF5E5E5E)
+    val Dim = Color(0xFF828282)
 
     /** Faint: placeholders, disabled. */
     val Faint = Color(0xFF3A3A3A)

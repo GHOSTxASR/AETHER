@@ -36,15 +36,15 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicLong
-import kotlin.math.roundToInt
 
 /**
  * The home-screen widget: the song playing, its cover going out to black round its keys as Now Playing's
  * film goes out round the dial, its name and artists set as Now Playing sets them, and Now Playing's keys.
  *
  * Two entries in the picker, [MediaWidgetSquare] (2×2) and [MediaWidgetWide] (4×2), but one widget: which
- * layout an instance draws is decided by its measured width ([WIDE_LAYOUT_MIN_DP]), so a square dragged out to
- * four cells sets its cover beside its words, and a wide one squeezed to two stacks them.
+ * layout an instance draws is decided by its measured size ([WidgetSize.of]), so a square dragged out to four
+ * cells sets its cover beside its words, and a wide one squeezed to two, or drawn out as tall as it is wide,
+ * stacks them.
  */
 abstract class MediaWidget : AppWidgetProvider() {
 
@@ -85,7 +85,8 @@ abstract class MediaWidget : AppWidgetProvider() {
     companion object {
         /**
          * The measured width from which the cover goes beside the words (BitChord's: halfway between three
-         * cells, 180 dp, and four, 250 dp, so cells a little off 70 dp still land on the right side of it).
+         * cells, 180 dp, and four, 250 dp, so cells a little off 70 dp still land on the right side of it),
+         * where its height leaves the keys room there ([WidgetSize.of]).
          */
         const val WIDE_LAYOUT_MIN_DP = 215
 
@@ -104,16 +105,24 @@ abstract class MediaWidget : AppWidgetProvider() {
         /**
          * The play key turned to [playing] on every widget at once, before the player has answered: a tap is seen
          * to land. Only the key is sent. A tap that doesn't take is turned back by the next drawing, which goes by
-         * what the player says.
+         * what the player says. The tap may be what started the app: this process has sent nothing yet then, and
+         * the key is turned on what an earlier one sent.
          */
         fun showPlaying(context: Context, playing: Boolean) {
             val app = context.applicationContext
             val manager = runCatching { AppWidgetManager.getInstance(app) }.getOrNull() ?: return
-            for ((id, was) in sent) {
-                if (!was.state.hasTrack || was.state.playing == playing) continue
-                val shows = was.state.copy(playing = playing)
-                runCatching { manager.partiallyUpdateAppWidget(id, keys(app, shows, was.wide)) }
-                sent[id] = was.copy(state = shows)
+            val saved = WidgetState.load(app)
+            for ((provider, fallbackWidthDp) in PROVIDERS) {
+                val ids = runCatching { manager.getAppWidgetIds(ComponentName(app, provider)) }.getOrNull() ?: continue
+                for (id in ids) {
+                    val was = sent[id]
+                    val shown = was?.state ?: saved
+                    if (!shown.hasTrack || (was != null && shown.playing == playing)) continue
+                    val shows = shown.copy(playing = playing)
+                    val wide = was?.wide ?: measure(app, manager, id, fallbackWidthDp).wide
+                    runCatching { manager.partiallyUpdateAppWidget(id, keys(app, shows, wide)) }
+                    if (was != null) sent[id] = was.copy(state = shows)
+                }
             }
         }
 
@@ -215,8 +224,7 @@ abstract class MediaWidget : AppWidgetProvider() {
                 views.setTextViewText(R.id.widget_artist, state.artist)
                 views.setViewVisibility(R.id.widget_artist, if (state.artist.isBlank()) View.GONE else View.VISIBLE)
                 // The words and keys stand in the black, from where the cover ends.
-                val edge = (12 * size.dp).roundToInt()
-                views.setViewPadding(R.id.widget_panel, size.heightPx + (6 * size.dp).roundToInt(), edge, edge, edge)
+                views.setViewPadding(R.id.widget_panel, size.panelStartPx, size.panelEdgePx, size.panelEdgePx, size.panelEdgePx)
             }
             views.setImageViewResource(R.id.widget_toggle, if (state.playing) R.drawable.widget_pause else R.drawable.widget_play)
             views.setContentDescription(R.id.widget_toggle, context.getString(if (state.playing) R.string.widget_pause else R.string.widget_play))
@@ -274,22 +282,12 @@ abstract class MediaWidget : AppWidgetProvider() {
             return sizeOf(context, widthDp, heightDp)
         }
 
-        private fun sizeOf(context: Context, widthDp: Int, heightDp: Int): WidgetSize {
-            val density = context.resources.displayMetrics.density
-            val rawWidth = widthDp * density
-            val rawHeight = heightDp * density
-            // Every update hands the picture to the launcher, which keeps it while it's on screen: bounded, so a
-            // tablet's widget can't hand over something absurd. A phone's never reaches it.
-            val longest = maxOf(rawWidth, rawHeight)
-            val scale = if (longest > MAX_BITMAP_PX) MAX_BITMAP_PX / longest else 1f
-            return WidgetSize(
-                wide = widthDp >= WIDE_LAYOUT_MIN_DP,
-                widthPx = (rawWidth * scale).roundToInt().coerceAtLeast(1),
-                heightPx = (rawHeight * scale).roundToInt().coerceAtLeast(1),
-                dp = density * scale,
-                cornerPx = context.resources.getDimension(R.dimen.widget_radius) * scale,
-            )
-        }
+        private fun sizeOf(context: Context, widthDp: Int, heightDp: Int): WidgetSize = WidgetSize.of(
+            widthDp,
+            heightDp,
+            density = context.resources.displayMetrics.density,
+            cornerPx = context.resources.getDimension(R.dimen.widget_radius),
+        )
 
         private val PROVIDERS = listOf(MediaWidgetSquare::class.java to SQUARE_WIDTH_DP, MediaWidgetWide::class.java to WIDE_WIDTH_DP)
         private val TRANSPORT = intArrayOf(R.id.widget_previous, R.id.widget_toggle, R.id.widget_next)
@@ -329,10 +327,14 @@ abstract class MediaWidget : AppWidgetProvider() {
         /** How long a broadcast is held open for its drawing: inside the system's window. */
         private const val BROADCAST_BUDGET_MS = 8_000L
 
-        private const val MAX_BITMAP_PX = 1_200f
         private const val ALPHA_ENABLED = 255
         private const val ALPHA_DISABLED = 90
-        private const val REQUEST_OPEN = 0
+
+        /**
+         * The widget's own. The notification's tap opens the same activity, and a PendingIntent is told apart only by
+         * its code and its intent's target, not its extras: sharing a code, each rewrote what the other opened.
+         */
+        private const val REQUEST_OPEN = 110
     }
 }
 

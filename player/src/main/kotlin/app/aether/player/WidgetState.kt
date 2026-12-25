@@ -37,7 +37,20 @@ data class WidgetState(
         /** The cover's size for a widget: as large as a 2×2 or a 4×2's cover is drawn on a phone. */
         const val ART_PX = 720
 
+        /** Whether this process's service has said anything: see [load]. */
+        @Volatile
+        internal var said = false
+
+        /**
+         * Whether the widgets are to be told [now], having last been told [last]. A player with nothing in it says
+         * nothing of the listener's until a cold start has put the queue back ([restored]): told at once, every widget
+         * went to "Nothing playing" and back each time the app was started, or its play key tapped with it closed.
+         */
+        fun worthTelling(last: WidgetState?, now: WidgetState, restored: Boolean): Boolean =
+            now != last && (now.hasTrack || restored)
+
         fun save(context: Context, state: WidgetState) {
+            said = true
             prefs(context).edit()
                 .putString(ID, state.id)
                 .putString(TITLE, state.title)
@@ -49,7 +62,11 @@ data class WidgetState(
                 .apply()
         }
 
-        /** What the service last said. */
+        /**
+         * What the service last said. That a song is playing is believed only of a service in this process: one that
+         * went mid-song (an update, a restart of the phone, a crash) never said it had stopped, and the widgets had
+         * shown pause over silence until the app was next opened.
+         */
         fun load(context: Context): WidgetState {
             val prefs = prefs(context)
             val id = prefs.getString(ID, null) ?: return EMPTY
@@ -58,7 +75,7 @@ data class WidgetState(
                 title = prefs.getString(TITLE, "").orEmpty(),
                 artist = prefs.getString(ARTIST, "").orEmpty(),
                 artwork = prefs.getString(ARTWORK, null),
-                playing = prefs.getBoolean(PLAYING, false),
+                playing = said && prefs.getBoolean(PLAYING, false),
                 hasNext = prefs.getBoolean(HAS_NEXT, false),
                 nextArtwork = prefs.getString(NEXT_ARTWORK, null),
             )

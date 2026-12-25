@@ -228,6 +228,11 @@ class AutomixController(
     private val sleepAfterTrack: () -> Boolean = { false },
     /** …and is told when the song it faded out has. */
     private val onSleptAfterTrack: () -> Unit = {},
+    /** AETHER: where a player's song is being heard, off its sink; null where the sink can't say. */
+    private val heardBy: (ExoPlayer) -> HeardClock? = { null },
+    /** AETHER: the kind of output the music is going to, and how late a song is heard there once started. */
+    private val output: () -> String = { "" },
+    private val startLag: StartLag = StartLag(),
 ) {
 
     private enum class Phase {
@@ -772,7 +777,7 @@ class AutomixController(
                 delay(
                     when (phase) {
                         Phase.IDLE -> IDLE_STEP_MS
-                        Phase.ARMING -> ARM_STEP_MS
+                        Phase.ARMING -> armStepMs()
                         Phase.FADING -> FADE_STEP_MS
                         Phase.SLEEP_FADE -> FADE_STEP_MS
                         Phase.BAILING -> BAIL_STEP_MS
@@ -1089,12 +1094,26 @@ class AutomixController(
         val analysisState = AutomixState.smartAnalysis.value
         // The DJ planner is Automix now; there is no separate mode switch.
         val advanced = true
+        val currentInfo = currentItem.toTransitionInfo(duration)
+        val nextInfo = nextItem.toTransitionInfo(nextDuration)
+
+        // AETHER: where the two songs meet best is looked for once, off this thread, which draws the app.
+        // The next tick has it; until then a marker for this same pair stands where it was.
+        if (!transitionReady(currentAnalysis, nextAnalysis, currentInfo, nextInfo, duration / 1000.0)) {
+            if (preparing?.isActive != true) {
+                preparing = scope.launch(Dispatchers.Default) {
+                    prepareTransition(currentAnalysis, nextAnalysis, currentInfo, nextInfo, duration / 1000.0)
+                }
+            }
+            if (plannedTransition?.first != currentItem.mediaId) AutomixState.smartTransitionWindow.value = null
+            return
+        }
 
         val plan = planTransition(
             analysis = currentAnalysis,
             nextAnalysis = nextAnalysis,
-            currentTrack = currentItem.toTransitionInfo(duration),
-            nextTrack = nextItem.toTransitionInfo(nextDuration),
+            currentTrack = currentInfo,
+            nextTrack = nextInfo,
             currentTime = player.currentPosition / 1000.0,
             duration = duration / 1000.0,
             fadeSeconds = fallbackSeconds,
@@ -1636,9 +1655,92 @@ class AutomixController(
         // Wait for the track to actually reach the fade point. [fadeEndMs] is
         // the track's own duration in standard mode, or a Automix plan's
         // analyzed mix-out anchor when it ends before the file does.
-        val atFadePoint = fadeEndMs <= 0L || fadeEndMs - out.currentPosition <= fadeMs
-        if (!atFadePoint) return
-        if (ready) startFade()
+        val dueIn = startDueInMs(out, into)
+        if (dueIn > 0 || !ready) return
+        // Held up (a slow buffer, a late arm) with two songs meant to share a beat: the next beat, not
+        // the moment it happens to be ready.
+        val beatMs = sharedBeatMs()
+        val late = -dueIn * out.playbackParameters.speed
+        if (beatMs > 0 && late > MixStart.LATE_MS) {
+            fadeEndMs += MixStart.toNextBeat(late, beatMs).roundToLong()
+            Log.d(TAG, "start held up ${late.roundToInt()}ms: opening on the next beat")
+            return
+        }
+        startFade()
+    }
+
+    // ---- Starting on time (AETHER) -----------------------------------------
+    //
+    // A mix is planned to the millisecond and used to start on whichever 40 ms
+    // step first saw a position that was itself up to a quarter of a second old,
+    // and then to be heard whenever the output got round to it.
+
+    /** The search for a pair's best mix, while it runs. */
+    private var preparing: Job? = null
+
+    /** The outgoing song's place, in ms, as the incoming one was told to play; negative when it isn't being timed. */
+    private var startedAtMs = -1.0
+    private val startReadings = DoubleArray(START_READINGS)
+    private var startCount = 0
+
+    /** [player]'s exact place, in ms, or the reported one carried forward where its sink can't say. */
+    private fun heardMs(player: ExoPlayer): Double {
+        val reported = positionMs(player)
+        val exact = heardBy(player)?.ms(System.nanoTime(), player.isPlaying, player.playbackParameters.speed)
+        // Reading on into its next song, a sink answers on that one's timeline.
+        return exact?.takeIf { abs(it - reported) < CLOCK_AGREES_MS } ?: reported
+    }
+
+    /** Real ms until the incoming player has to be told to play; zero or less once it's time. */
+    private fun startDueInMs(out: ExoPlayer, into: ExoPlayer): Double {
+        if (fadeEndMs <= 0L) return 0.0
+        val startMs = (fadeEndMs - fadeMs).toDouble()
+        if (!smartFadeActive) return startMs - out.currentPosition
+        return MixStart.dueInMs(
+            startMs = startMs, heardMs = heardMs(out), outSpeed = out.playbackParameters.speed,
+            cueMs = incomingCueTimeMs.toDouble(), firstMs = heardBy(into)?.firstUs?.let { it / 1000.0 },
+            inSpeed = into.playbackParameters.speed, lagMs = startLag.on(output()),
+        )
+    }
+
+    /** The beat both songs of this mix run on, in the outgoing song's ms; 0 when they don't share one. */
+    private fun sharedBeatMs(): Double =
+        planInFlight?.takeIf { it.transitionStyle == TransitionStyle.DJ_BLEND }?.beatSeconds?.times(1000) ?: 0.0
+
+    /** The arming step, cut short so the last one lands on the start itself. */
+    private fun armStepMs(): Long {
+        val out = outgoing ?: return ARM_STEP_MS
+        val into = incoming ?: return ARM_STEP_MS
+        val dueIn = startDueInMs(out, into)
+        return if (dueIn > 0) ceil(dueIn).toLong().coerceIn(1L, ARM_STEP_MS) else ARM_STEP_MS
+    }
+
+    /** Reads, once both clocks have settled, how long the incoming song took to be heard, for the next mix. */
+    private fun timeStart(out: ExoPlayer, into: ExoPlayer) {
+        if (startedAtMs < 0) return
+        if (!out.isPlaying || !into.isPlaying) {
+            startedAtMs = -1.0
+            return
+        }
+        if (SystemClock.elapsedRealtime() - fadeStartedAt < START_SETTLES_MS) return
+        val clock = heardBy(into) ?: return
+        val firstMs = clock.firstUs?.let { it / 1000.0 } ?: return
+        val inMs = clock.ms(System.nanoTime(), true, into.playbackParameters.speed) ?: return
+        startReadings[startCount++] = MixStart.lagMs(
+            heardMs(out) - startedAtMs, out.playbackParameters.speed, inMs - firstMs, into.playbackParameters.speed,
+        )
+        if (startCount < START_READINGS) return
+        startReadings.sort()
+        val lag = startReadings[START_READINGS / 2]
+        val spread = startReadings.last() - startReadings.first()
+        val allowed = startLag.on(output())
+        Log.d(
+            TAG,
+            "start heard after ${"%.1f".format(Locale.ROOT, lag)}ms on ${output()}, ${"%+.1f".format(Locale.ROOT, lag - allowed)}ms " +
+                "off the plan (readings spread ${"%.1f".format(Locale.ROOT, spread)}ms)",
+        )
+        if (spread < START_STEADY_MS) startLag.heard(output(), lag)
+        startedAtMs = -1.0
     }
 
     /**
@@ -1656,6 +1758,8 @@ class AutomixController(
         val into = incoming ?: return bail()
 
         into.volume = 0f
+        startedAtMs = if (smartFadeActive) heardMs(out) else -1.0
+        startCount = 0
         into.playWhenReady = true
         fadeStartedAt = SystemClock.elapsedRealtime()
         nudgeUntil = 0L
@@ -1853,6 +1957,7 @@ class AutomixController(
         if (!handedOff && (progress >= render.handoffAt || (outRemaining != null && outRemaining <= HANDOFF_GUARD_MS))) {
             handOff(out, player)
         }
+        timeStart(out, player)
         publishBlend(out, player)
         publishMorph(player, progress, wallSpan)
         if (AutomixState.smartMixView.value != null) AutomixState.smartMixProgress.value = progress
@@ -4295,6 +4400,16 @@ class AutomixController(
          * is ready, not about a control loop's step size.
          */
         const val ARM_STEP_MS = 40L
+
+        /** A sink's clock is believed while it's this near the player's reported position. */
+        const val CLOCK_AGREES_MS = 700.0
+
+        /** When, after a start, both players' clocks can be read against each other, and how often. */
+        const val START_SETTLES_MS = 1_200L
+        const val START_READINGS = 15
+
+        /** Readings further apart than this say nothing about the start. */
+        const val START_STEADY_MS = 25.0
         const val FADE_STEP_MS = 30L
 
         /** A new position report landed somewhere in the last fade tick; half of one is the best guess. */

@@ -7,6 +7,36 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [3.2.0] - 2026-12-25
+
+### Added
+- A panther cub at the head of Listen, in diamonds and onyx with emerald eyes, in place of the twelve statues. Its film has no sound, plays once Listen is still, rests ten seconds in the pose it began in, and plays again. With reduced motion it's a picture.
+- Listen's own shelves: Top picks, Listen again, the four songs you last played (which lead to your history), Mixed for you (stations from songs, playlists and moods), Rediscover (songs you played often and haven't heard for two weeks) and Because you played (more by the same artist, from your own listening). The last two are worked out on the phone; nothing about what you play is sent.
+- Arrange shelves, at the foot of them: their order, and which are shown.
+- Discover searches as you type: words, songs and artists under the field, and a key to take each recent search away.
+- Sound has a page of its own in Settings.
+- An update AETHER fetches itself is compiled as it's installed, so it's at full speed from its first start. This begins with the update after this one.
+
+### Changed
+- Automix chooses the way out of one song and into the next together, on beats fitted where the two meet: bar lines together, two voices at once avoided, singing kept. Over 8,742 pairs of songs, scored on a computer, those mixed on one beat (within 35 ms) went from 12% to 30%, those mixed as if on one beat but clearly apart from 12% to 0.1%, and the singing skipped at the next song's start from 5.7 s to 0.5 s. The singing cut from a song's end rose, from 1.8 s to 2.7 s.
+- Cards are matte, with a faint black and white blur of their cover. Playlist folders keep their glass.
+- The Library has History beside Settings, and New and Import beside its order; Profile has Export beside Edit, and its artists on a deck to swipe through.
+- The queue keeps the song playing above the list, with keys to take songs out in Edit. The song menu keeps its main actions above the rest.
+- The music notification always opens Now Playing.
+- A music video holds its picture under the queue, the cast sheet or a menu while the song goes on; paused, a seek shows the picture there.
+- Android's on-screen translation no longer reads AETHER's pages: watching for it slowed every one of them.
+
+### Fixed
+- Moving between rooms, opening long lists and starting AETHER are quicker. On the test phone, compiled, a change of room went from 2 dropped frames to almost none, and a cold start from about 0.9 s to 0.5 s.
+- A mix starts when it was planned to: it could come in up to a quarter of a second late.
+- Songs that wouldn't play until AETHER was started again: YouTube refuses some guests every song, and AETHER kept such a guest for hours. It now asks as a new one.
+- A song whose stream can't be found for a moment is asked for again, and one that breaks goes on from where it stopped.
+- Widgets: the keys were cut off or missing at 3×2, 4×3 and 4×4; a tap could be lost while the app started; every start flashed "Nothing playing"; after an update, a restart or a crash one could say a song was playing when none was; a cover missed offline wasn't asked for again.
+- Coming back from Recents no longer opens Now Playing again.
+- Questions and sheets stand above the tab bar and the corner keys, which could be touched through them.
+- An import stops, keeping what it has done, when the service turns it away, instead of counting every song left as missing.
+- Playlists synced from your account no longer come to the front of the shelf at every start.
+
 ## [3.1.1] - 2026-12-13
 
 ### Fixed

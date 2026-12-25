@@ -5,7 +5,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.unit.constrainHeight
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.unit.toSize
 import androidx.compose.ui.layout.onSizeChanged
@@ -43,24 +44,28 @@ import app.aether.core.designsystem.glass.backdrop.effects.blur
  * almost everything in AETHER sits, it reads as the same material as the floating glass.
  * [lit] brightens it: a chosen tab, a selected chip.
  */
-fun Modifier.translucent(shape: Shape, lit: Boolean = false, strength: Float = 1f): Modifier = this
+fun Modifier.translucent(shape: Shape, lit: Boolean = false): Modifier = translucent(shape, lit) { 1f }
+
+/** The same, its light at a [strength] asked for as it's drawn: a drop brightening under a finger composes nothing. */
+fun Modifier.translucent(shape: Shape, lit: Boolean, strength: () -> Float): Modifier = this
     .clip(shape)
-    .background(
-        Brush.verticalGradient(
-            listOf(
-                Ink.White.copy(alpha = (if (lit) 0.20f else 0.085f) * strength),
-                Ink.White.copy(alpha = (if (lit) 0.11f else 0.035f) * strength),
-            ),
-        ),
-    )
     .drawWithCache {
         val outline = shape.createOutline(size, layoutDirection, this)
-        val rim = Brush.verticalGradient(
-            listOf(Ink.White.copy(alpha = (if (lit) 0.55f else 0.30f) * strength), Ink.White.copy(alpha = 0.06f * strength), Ink.White.copy(alpha = 0.12f * strength)),
-        )
         val width = 0.8.dp.toPx()
         onDrawWithContent {
+            val s = strength()
+            drawRect(
+                Brush.verticalGradient(
+                    listOf(
+                        Ink.White.copy(alpha = (if (lit) 0.20f else 0.085f) * s),
+                        Ink.White.copy(alpha = (if (lit) 0.11f else 0.035f) * s),
+                    ),
+                ),
+            )
             drawContent()
+            val rim = Brush.verticalGradient(
+                listOf(Ink.White.copy(alpha = (if (lit) 0.55f else 0.30f) * s), Ink.White.copy(alpha = 0.06f * s), Ink.White.copy(alpha = 0.12f * s)),
+            )
             drawOutline(outline, rim, style = Stroke(width))
         }
     }
@@ -78,11 +83,18 @@ enum class Edge { Top, Bottom }
  * softly toward the page, and at the top gathering a little in the corners.
  */
 @Composable
-fun BoxScope.EdgeBlur(edge: Edge, height: Dp, modifier: Modifier = Modifier) {
+fun BoxScope.EdgeBlur(edge: Edge, modifier: Modifier = Modifier, height: () -> Dp) {
     val backdrop = LocalGlassBackdrop.current
     val density = LocalDensity.current
     val top = edge == Edge.Top
-    val zone = modifier.align(if (top) Alignment.TopCenter else Alignment.BottomCenter).fillMaxWidth().height(height)
+    // Folding changes only the bounds. Keep both blur nodes and their effects in place
+    // instead of recomposing them for each step of the dock spring.
+    val zone = modifier.align(if (top) Alignment.TopCenter else Alignment.BottomCenter).fillMaxWidth()
+        .layout { measurable, constraints ->
+            val h = constraints.constrainHeight(height().roundToPx())
+            val child = measurable.measure(constraints.copy(minHeight = h, maxHeight = h))
+            layout(child.width, child.height) { child.place(0, 0) }
+        }
     // Stops are written from the screen's edge (0) to the zone's inner end (1), and flipped for the bottom.
     fun along(vararg stops: Pair<Float, Color>): Brush =
         Brush.verticalGradient(*(if (top) stops else stops.map { (1f - it.first) to it.second }.reversed().toTypedArray()))

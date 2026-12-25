@@ -56,8 +56,9 @@ class AccountPlaylists(
         val mine = added
         val before = library.savedPlaylists.first().map { it.id.value }.toSet()
         val now = found.map { it.id.value }.toSet()
-        // New to the Library: added, and remembered as the sync's own.
-        found.forEach { p -> if (p.id.value !in before || p.id.value in mine) library.save(p, keep = true) }
+        // New to the Library: added, and remembered as the sync's own. Its own from before are brought up to
+        // date where they stand: saved afresh, they all came to the front of the shelf at every start.
+        library.savePlaylists(found.filter { it.id.value !in before || it.id.value in mine })
         val fresh = mine + found.map { it.id.value }.filter { it !in before }
         // The sync's own that the account no longer has (or that are kept here as a synced copy): taken away again.
         val gone = fresh.filter { it !in now }

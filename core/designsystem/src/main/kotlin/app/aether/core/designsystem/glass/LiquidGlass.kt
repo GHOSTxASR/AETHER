@@ -1,12 +1,13 @@
 package app.aether.core.designsystem.glass
 
+import android.util.LruCache
+import app.aether.core.designsystem.theme.Corners
+
 import android.os.Build
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.VectorConverter
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Box
@@ -31,7 +32,6 @@ import androidx.compose.ui.node.LayoutAwareModifierNode
 import androidx.compose.ui.graphics.Canvas
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.drawscope.CanvasDrawScope
-import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -78,6 +78,8 @@ import kotlin.math.abs
 import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.min
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.semantics
 
 /**
  * The one capture of the content plane that every piece of glass samples. Glass is drawn only
@@ -92,7 +94,7 @@ val LocalGlassBackdrop = staticCompositionLocalOf<Backdrop?> { null }
  */
 val LocalFrostedBackdrop = staticCompositionLocalOf<FrostedBackdrop?> { null }
 
-/** True when the listener asked for less motion: glass still answers, but without stretch or ripples. */
+/** True when the listener asked for less motion: glass still answers, but without stretch. */
 val LocalReduceMotion = staticCompositionLocalOf { false }
 
 /**
@@ -119,12 +121,15 @@ private const val SimpleScale = 0.25f
  * [content] is the plane glass refracts; [overlay] is where glass floats. The plane is captured
  * with its [ground], so glass over words on black frosts the words instead of showing them sharp
  * through a tint.
+ * Set [capture] to false only while no overlay samples the plane. The content stays
+ * in composition and draws directly until a glass reader appears.
  */
 @Composable
 fun GlassHost(
     modifier: Modifier = Modifier,
     ground: Color = Ink.Black,
     hideContent: () -> Boolean = { false },
+    capture: Boolean = true,
     content: @Composable BoxScope.() -> Unit,
     overlay: @Composable BoxScope.() -> Unit,
 ) {
@@ -139,7 +144,13 @@ fun GlassHost(
     Box(modifier) {
         // [hideContent]: something opaque covers the whole plane, so it isn't drawn (Android would
         // otherwise draw it, every frame, under whatever hides it).
-        Box(Modifier.matchParentSize().graphicsLayer { alpha = if (hideContent()) 0f else 1f }.layerBackdrop(backdrop).background(ground), content = content)
+        Box(
+            Modifier.matchParentSize()
+                .graphicsLayer { alpha = if (hideContent()) 0f else 1f }
+                .then(if (capture) Modifier.layerBackdrop(backdrop) else Modifier)
+                .background(ground),
+            content = content,
+        )
         CompositionLocalProvider(LocalGlassBackdrop provides backdrop, LocalFrostedBackdrop provides frosted) {
             Box(Modifier.matchParentSize(), content = overlay)
         }
@@ -186,13 +197,12 @@ private val Surface = Color(0xFF121212)
 /**
  * A finger on liquid. [press] swells the surface and flattens it like a pressed drop, centred on
  * [touch]; [stretch] pulls it toward a drag in proportion to the drag's speed; on release both spring
- * back, the surface overshooting a little as a drop does, and a [ripple] runs out from the touch.
+ * back and the light under the fingertip fades.
  */
 @Stable
 class LiquidState internal constructor(private val scope: CoroutineScope) {
     internal val press = Animatable(0f)
     internal val stretch = Animatable(Offset.Zero, Offset.VectorConverter)
-    internal val ripple = Animatable(1f)
 
     /** Where the finger is, as a fraction of the surface (0..1 both ways). */
     var touch by mutableStateOf(Offset(0.5f, 0.5f))
@@ -220,10 +230,6 @@ class LiquidState internal constructor(private val scope: CoroutineScope) {
         pressed = false
         scope.launch { press.animateTo(0f, spring(dampingRatio = if (reduce) 1f else 0.42f, stiffness = 520f)) }
         scope.launch { stretch.animateTo(Offset.Zero, spring(dampingRatio = 0.48f, stiffness = 380f)) }
-        if (!reduce) scope.launch {
-            ripple.snapTo(0f)
-            ripple.animateTo(1f, spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = 90f))
-        }
     }
 }
 
@@ -239,7 +245,11 @@ fun rememberLiquidState(): LiquidState {
  * touch that something on the glass took for itself (a key on a pill), though the glass still answers it.
  */
 fun Modifier.liquidTouch(state: LiquidState, reduceMotion: Boolean = false, childrenFirst: Boolean = false, onTap: (() -> Unit)? = null): Modifier =
-    pointerInput(state, onTap) {
+    // A screen reader, a switch or a keyboard presses it too.
+    this.then(if (onTap == null) Modifier else Modifier.semantics { onClick { onTap(); true } }).pointerInput(state, onTap) {
+        // Something smaller than a fingertip is touched from a little way round it. The finger is over it
+        // for as long as it's there, not only on the glass itself.
+        val round = extendedTouchPadding
         awaitEachGesture {
             val down = awaitFirstDown(requireUnconsumed = false)
             var taken = down.isConsumed
@@ -260,7 +270,7 @@ fun Modifier.liquidTouch(state: LiquidState, reduceMotion: Boolean = false, chil
                 travelled += change.positionChange().getDistance()
                 tracker.addPosition(change.uptimeMillis, change.position)
                 val p = change.position
-                inside = p.x in 0f..w && p.y in 0f..h
+                inside = p.x in -round.width..w + round.width && p.y in -round.height..h + round.height
                 state.touch = Offset((p.x / w).coerceIn(0f, 1f), (p.y / h).coerceIn(0f, 1f))
                 val v = tracker.calculateVelocity()
                 state.drag(Offset(v.x, v.y), reduceMotion)
@@ -332,25 +342,47 @@ fun Modifier.liquidGlass(
 ): Modifier {
     val quality = LocalGlassQuality.current
     val density = LocalDensity.current
+    val plane = LocalGlassBackdrop.current
+    val frosted = LocalFrostedBackdrop.current
+    // One piece of glass for as long as nothing about it changes. Made again each time what's round it was
+    // composed, all of it counted as new: its rim and its shadow were drawn and sent to the GPU again.
+    return this.then(
+        remember(shape, weight, state, tint, export, backdrop, quality, density, plane, frosted) {
+            glassOf(shape, weight, state, tint, export, backdrop, quality, density, frosted.takeIf { backdrop === plane })
+        },
+    )
+}
+
+/** The glass [liquidGlass] describes. [frosted] is the kept frost of the plane it samples, when there is one. */
+private fun glassOf(
+    shape: Shape,
+    weight: GlassWeight,
+    state: LiquidState?,
+    tint: Color,
+    export: LayerBackdrop?,
+    backdrop: Backdrop?,
+    quality: GlassQuality,
+    density: Density,
+    frosted: Backdrop?,
+): Modifier {
     val growPx = with(density) { 6.dp.toPx() }
     val deform = liquidDeform(state, growPx)
     val simple = quality == GlassQuality.Simple
     val surface = tint.copy(alpha = if (simple) weight.simpleSurface else weight.surface)
     if (backdrop == null || Build.VERSION.SDK_INT < Build.VERSION_CODES.S) {
-        return this
+        return Modifier
             .then(if (deform != null) Modifier.graphicsLayer(deform) else Modifier)
-            .then(GlassSurface(shape, surface, state, ripple = !simple))
+            .then(GlassSurface(shape, surface, state))
     }
     // A sheet frosts deeply enough that a quarter of its resolution looks the same as a third, at
     // under two thirds of the work while it moves. Everything else as it was.
     val scale = if (simple || weight == GlassWeight.Pane) SimpleScale else LiquidScale
     // A sheet over its host's plane reads the plane's kept frost: no blur of its own each frame.
-    val frosted = LocalFrostedBackdrop.current
-    val useFrost = weight == GlassWeight.Pane && frosted != null && backdrop === LocalGlassBackdrop.current
+    val useFrost = weight == GlassWeight.Pane && frosted != null
     val frostPx = with(density) { (if (simple) weight.simpleBlurDp else weight.blurDp).dp.toPx() } * scale
     val lensHeightPx = with(density) { weight.lensHeightDp.dp.toPx() } * scale
     val lensAmountPx = with(density) { weight.lensAmountDp.dp.toPx() } * scale
-    return this.drawBackdrop(
+    return Modifier.drawBackdrop(
         backdrop = if (useFrost) frosted!! else backdrop,
         shape = { shape },
         effects = {
@@ -376,7 +408,7 @@ fun Modifier.liquidGlass(
         shadow = if (weight == GlassWeight.Pane) null else ({ Shadow.Default }),
         layerBlock = deform,
         exportedBackdrop = export,
-        onDrawSurface = { if (weight == GlassWeight.Pane) drawPaneSurface(surface) else drawGlassSurface(surface, state, ripple = !simple) },
+        onDrawSurface = { if (weight == GlassWeight.Pane) drawPaneSurface(surface) else drawGlassSurface(surface, state) },
         onDrawFront = if (weight == GlassWeight.Pane) ({ drawLensRim(paneOutline(shape)) }) else null,
         backdropScale = scale,
     )
@@ -440,39 +472,34 @@ private fun DrawScope.paneOutline(shape: Shape): Path = paneOutlines.getOrPut(sh
 }
 
 /** Glass's surface over what it frosts: its tint, light falling from above, and the finger's light. */
-private fun DrawScope.drawGlassSurface(surface: Color, state: LiquidState?, ripple: Boolean) {
+private fun DrawScope.drawGlassSurface(surface: Color, state: LiquidState?) {
     val p = state?.press?.value ?: 0f
     drawRect(surface.copy(alpha = (surface.alpha + 0.06f * p).coerceAtMost(1f)))
     // Light falls on the glass from above and fades down it.
     drawRect(Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.07f), Color.Transparent), endY = size.height * 0.6f))
     if (state != null) {
         val c = Offset(state.touch.x * size.width, state.touch.y * size.height)
-        // The light gathers where the finger is, and a ring of it runs out on release.
+        // Light stays under the fingertip and fades with the press.
         if (p > 0.01f) {
             drawRect(Brush.radialGradient(listOf(Color.White.copy(alpha = 0.16f * p), Color.Transparent), center = c, radius = max(size.width, size.height) * 0.55f))
-        }
-        val r = state.ripple.value
-        if (r < 1f && ripple) {
-            val reach = max(size.width, size.height) * (0.15f + 0.9f * r)
-            drawCircle(Color.White.copy(alpha = 0.10f * (1f - r)), radius = reach, center = c, style = Stroke(width = 1.5.dp.toPx() * (1f - r) + 0.5f))
         }
     }
 }
 
 /** The surface alone, for glass with nothing to sample: drawn inside the glass's outline, behind what the glass holds. */
-private class GlassSurface(val shape: Shape, val surface: Color, val state: LiquidState?, val ripple: Boolean) : ModifierNodeElement<GlassSurfaceNode>() {
-    override fun create() = GlassSurfaceNode(shape, surface, state, ripple)
+private class GlassSurface(val shape: Shape, val surface: Color, val state: LiquidState?) : ModifierNodeElement<GlassSurfaceNode>() {
+    override fun create() = GlassSurfaceNode(shape, surface, state)
     override fun update(node: GlassSurfaceNode) {
-        node.shape = shape; node.surface = surface; node.state = state; node.ripple = ripple
+        node.shape = shape; node.surface = surface; node.state = state
         node.path = null
         node.painted = null
         node.invalidateDraw()
     }
-    override fun equals(other: Any?) = other is GlassSurface && other.shape == shape && other.surface == surface && other.state === state && other.ripple == ripple
-    override fun hashCode() = ((shape.hashCode() * 31 + surface.hashCode()) * 31 + (state?.hashCode() ?: 0)) * 31 + ripple.hashCode()
+    override fun equals(other: Any?) = other is GlassSurface && other.shape == shape && other.surface == surface && other.state === state
+    override fun hashCode() = (shape.hashCode() * 31 + surface.hashCode()) * 31 + (state?.hashCode() ?: 0)
 }
 
-private class GlassSurfaceNode(var shape: Shape, var surface: Color, var state: LiquidState?, var ripple: Boolean) : Modifier.Node(), DrawModifierNode, LayoutAwareModifierNode {
+private class GlassSurfaceNode(var shape: Shape, var surface: Color, var state: LiquidState?) : Modifier.Node(), DrawModifierNode, LayoutAwareModifierNode {
     var path: Path? = null
     var painted: PaintedGlass? = null
     private var pathSize = Size.Unspecified
@@ -482,10 +509,15 @@ private class GlassSurfaceNode(var shape: Shape, var surface: Color, var state: 
         if (paintable(size, requireDensity())) paint(size, requireDensity(), requireLayoutDirection())
     }
 
-    private fun paintable(size: IntSize, density: Density) = size.width > 0 && size.height > 0 && size.height <= with(density) { PaintedTallest.toPx() }
+    private fun paintable(size: IntSize, density: Density) = size.width > 0 && size.height > 0 && with(density) {
+        size.height <= PaintedTallest.toPx() ||
+            (shape === Corners.Large && size.width <= 180.dp.toPx() && size.height <= 150.dp.toPx())
+    }
 
     private fun paint(size: IntSize, density: Density, direction: LayoutDirection): PaintedGlass {
-        painted?.takeIf { it.size == size }?.let { return it }
+        painted?.takeIf { it.key.size == size && it.key.density == density.density && it.key.direction == direction }?.let { return it }
+        val key = PaintKey(shape, surface, size, density.density, direction)
+        sharedPaint.get(key)?.let { painted = it; return it }
         val whole = Size(size.width.toFloat(), size.height.toFloat())
         val outline = Path().apply { addOutline(shape.createOutline(whole, direction, density)) }
         fun picture(block: DrawScope.() -> Unit): ImageBitmap {
@@ -494,11 +526,11 @@ private class GlassSurfaceNode(var shape: Shape, var surface: Color, var state: 
             return image
         }
         return PaintedGlass(
-            size,
+            key,
             outline,
-            under = picture { clipPath(outline) { drawGlassSurface(surface, null, ripple = false) } },
+            under = picture { clipPath(outline) { drawGlassSurface(surface, null) } },
             rim = picture { drawLensRim(outline, 1f) },
-        ).also { painted = it }
+        ).also { painted = it; sharedPaint.put(key, it) }
     }
 
     override fun ContentDrawScope.draw() {
@@ -507,13 +539,13 @@ private class GlassSurfaceNode(var shape: Shape, var surface: Color, var state: 
         if (paintable(here, this)) {
             val glass = paint(here, this, layoutDirection)
             drawImage(glass.under)
-            state?.let { s -> if (pressed > 0.01f || (ripple && s.ripple.value < 1f)) clipPath(glass.outline) { drawGlassTouch(surface, s, ripple) } }
+            state?.let { s -> if (pressed > 0.01f) clipPath(glass.outline) { drawGlassTouch(surface, s) } }
             drawContent()
             drawImage(glass.rim, alpha = (0.85f + 0.15f * pressed).coerceAtMost(1f))
             return
         }
         val outline = path?.takeIf { pathSize == size } ?: Path().apply { addOutline(shape.createOutline(size, layoutDirection, this@draw)) }.also { path = it; pathSize = size }
-        clipPath(outline) { drawGlassSurface(surface, state, ripple) }
+        clipPath(outline) { drawGlassSurface(surface, state) }
         drawContent()
         drawLensRim(outline, (0.85f + 0.15f * pressed).coerceAtMost(1f))
     }
@@ -525,22 +557,24 @@ private class GlassSurfaceNode(var shape: Shape, var surface: Color, var state: 
  * was drawn, the GPU had to work out every one in a single frame (ten capsules made a frame of a
  * quarter of a second, entering Discover). As pictures they cost a textured rectangle each.
  */
-private class PaintedGlass(val size: IntSize, val outline: Path, val under: ImageBitmap, val rim: ImageBitmap)
+private class PaintedGlass(val key: PaintKey, val outline: Path, val under: ImageBitmap, val rim: ImageBitmap)
+
+// Identical static glass (including Library's two action tiles) can outlive a lazy row.
+// Only the two ARGB pictures and outline are shared. Touch and selection stay local.
+private data class PaintKey(val shape: Shape, val surface: Color, val size: IntSize, val density: Float, val direction: LayoutDirection)
+private val sharedPaint = object : LruCache<PaintKey, PaintedGlass>(6 * 1024 * 1024) {
+    override fun sizeOf(key: PaintKey, value: PaintedGlass) = key.size.width * key.size.height * 8
+}
 
 /** Taller than this it's a card, painted as it's drawn: there are many on a page, each a large picture. */
 private val PaintedTallest = 80.dp
 
 /** What the finger adds to glass that's already painted. */
-private fun DrawScope.drawGlassTouch(surface: Color, state: LiquidState, ripple: Boolean) {
+private fun DrawScope.drawGlassTouch(surface: Color, state: LiquidState) {
     val p = state.press.value
     if (p > 0.01f) drawRect(surface.copy(alpha = 0.06f * p))
     val c = Offset(state.touch.x * size.width, state.touch.y * size.height)
     if (p > 0.01f) {
         drawRect(Brush.radialGradient(listOf(Color.White.copy(alpha = 0.16f * p), Color.Transparent), center = c, radius = max(size.width, size.height) * 0.55f))
-    }
-    val r = state.ripple.value
-    if (r < 1f && ripple) {
-        val reach = max(size.width, size.height) * (0.15f + 0.9f * r)
-        drawCircle(Color.White.copy(alpha = 0.10f * (1f - r)), radius = reach, center = c, style = Stroke(width = 1.5.dp.toPx() * (1f - r) + 0.5f))
     }
 }

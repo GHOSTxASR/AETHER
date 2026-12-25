@@ -82,9 +82,13 @@ class YouTubeSource(
     /** Albums filed by their music videos are played as their songs, where the songs can be found ([SongVersions]). */
     private val versions = SongVersions(yt)
 
-    override suspend fun album(id: MediaId): Outcome<AlbumPage> {
+    override suspend fun album(id: MediaId): Outcome<AlbumPage> = album(id) { }
+
+    override suspend fun album(id: MediaId, early: (AlbumPage) -> Unit): Outcome<AlbumPage> {
         val page = yt.album(id.key)
         val album = (page as? YtResult.Success)?.value ?: return page.toOutcome { it.toAlbumPage(id.key) }
+        // Filed by its videos, its songs are looked for: up to four seconds, which the page doesn't wait for.
+        if (album.tracks.any(SongVersions::isVideo)) early(album.toAlbumPage(id.key))
         return YtResult.Success(versions.songsOf(album)).toOutcome { it.toAlbumPage(id.key) }
     }
 

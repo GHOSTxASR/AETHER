@@ -22,6 +22,11 @@ object Corners {
     /** Small artwork in rows, tags. */
     val Small: Shape = of(10.dp)
 
+    /** A matte music sleeve and its cover share a center of curvature. */
+    val SleeveInset = 8.dp
+    val Sleeve = of(20.dp)
+    val SleeveArtwork = of(20.dp - SleeveInset)
+
     /** Cards and artwork. */
     val Medium: Shape = of(16.dp)
 

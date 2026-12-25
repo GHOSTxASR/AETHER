@@ -1,8 +1,12 @@
 package app.aether.ytmusic
 
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.selects.select
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonObjectBuilder
@@ -73,8 +77,15 @@ internal class YouTubeMusicClient(
             }
         }
 
+    /**
+     * A search is a guest's, whoever is signed in. To a signed-in listener YouTube Music leaves songs
+     * out, and often the very one that was asked for: of seven searches made both ways on one phone, five
+     * came back to the listener without it ("not like us" without Kendrick Lamar's, "blinding lights" without
+     * The Weeknd's), and a guest was given each of them first (2026-12-22, docs/ytmusic-verification.md). As a
+     * guest's, what's typed doesn't go into the account's search history either.
+     */
     suspend fun search(query: String, params: String? = null, continuation: Continuation? = null): YtResult<JsonObject> =
-        call("search", continuation) {
+        asGuest("search", continuation) {
             if (continuation == null) {
                 put("query", query)
                 params?.let { put("params", it) }
@@ -82,7 +93,7 @@ internal class YouTubeMusicClient(
         }
 
     suspend fun searchSuggestions(input: String): YtResult<JsonObject> =
-        call("music/get_search_suggestions", null) { put("input", input) }
+        asGuest("music/get_search_suggestions") { put("input", input) }
 
     /** The watch-next list: a song's details, the queue (or radio) that follows it, its lyrics and related tabs. */
     suspend fun next(videoId: String?, playlistId: String?, params: String? = null, continuation: Continuation? = null): YtResult<JsonObject> =
@@ -98,10 +109,11 @@ internal class YouTubeMusicClient(
 
     /**
      * Songs by their ids, as a queue takes them in (YouTube Music's own "add to queue"): each with its
-     * length, which a search's mixed answer gives only to its top result's songs.
+     * length, which a search's mixed answer gives only to its top result's songs. Part of the search, and
+     * a guest's as it is.
      */
     suspend fun queue(videoIds: List<String>): YtResult<JsonObject> =
-        call("music/get_queue", null) { putJsonArray("videoIds") { videoIds.forEach { add(it) } } }
+        asGuest("music/get_queue") { putJsonArray("videoIds") { videoIds.forEach { add(it) } } }
 
     suspend fun like(videoId: String, liked: Boolean): YtResult<JsonObject> =
         call(if (liked) "like/like" else "like/removelike", null) {
@@ -131,32 +143,70 @@ internal class YouTubeMusicClient(
 
     // --- Requests ------------------------------------------------------------------------------------
 
-    private suspend fun call(endpoint: String, continuation: Continuation?, fields: JsonObjectBuilder.() -> Unit): YtResult<JsonObject> {
+    /** From when a guest is asked as again, after one was turned away. */
+    @Volatile private var guestsAgainAt = 0L
+
+    /**
+     * Asked as a guest, whoever is signed in ([search]). Google turns an address's guests away for a while once
+     * it has asked for a lot in a short time (measured 2026-12-22, after a hundred or so searches within the
+     * hour), and holds each refusal back for six seconds. The listener is still answered: with some songs left
+     * out, which is better than nothing at all. So until the guests are due another try, the listener asks; and
+     * when a guest is kept waiting past [GUEST_PATIENCE_MS] the listener asks as well, and the first answer is
+     * taken.
+     */
+    private suspend fun asGuest(endpoint: String, continuation: Continuation? = null, fields: JsonObjectBuilder.() -> Unit): YtResult<JsonObject> {
+        if (session() == null) return call(endpoint, continuation, asGuest = true, fields)
+        if (now() < guestsAgainAt) return call(endpoint, continuation, fields = fields)
+        return coroutineScope {
+            val guest = async { call(endpoint, continuation, asGuest = true, fields) }
+            withTimeoutOrNull(GUEST_PATIENCE_MS) { guest.join() }
+            val listener = if (guest.isCompleted) null else async { call(endpoint, continuation, fields = fields) }
+            val first = select {
+                guest.onAwait { it }
+                listener?.onAwait { it }
+            }
+            val turnedAway = (first as? YtResult.Failure)?.error is YtError.RateLimited
+            when {
+                // The listener's, while the guest was still waiting: as good as turned away.
+                listener != null && first is YtResult.Success && !guest.isCompleted -> { guestsAgainAt = now() + GUESTS_AGAIN_MS; guest.cancel(); first }
+                guest.isCompleted && turnedAway -> {
+                    guestsAgainAt = now() + (((first as YtResult.Failure).error as YtError.RateLimited).retryAfterMs ?: GUESTS_AGAIN_MS)
+                    listener?.await() ?: call(endpoint, continuation, fields = fields)
+                }
+                // The listener's came to nothing first: the guest's is waited for after all.
+                !guest.isCompleted -> guest.await()
+                else -> { listener?.cancel(); first }
+            }
+        }
+    }
+
+    private suspend fun call(endpoint: String, continuation: Continuation?, asGuest: Boolean = false, fields: JsonObjectBuilder.() -> Unit): YtResult<JsonObject> {
+        suspend fun attempt(hl: String, gl: String) = attempt(endpoint, continuation, asGuest, fields, hl, gl)
         // The page first: it says where the listener is.
         pageConfig()
-        val first = attempt(endpoint, continuation, fields, hl(), gl())
+        val first = attempt(hl(), gl())
         if (!first.refused()) return first
         // A 400 can mean the page has moved on to a newer client version: learn it, try once more.
         config = null
         pageConfig()
         val hl = hl()
         val gl = gl()
-        val second = attempt(endpoint, continuation, fields, hl, gl)
+        val second = attempt(hl, gl)
         if (!second.refused()) return second
         // Still refused: the phone's language or its country may be one the service doesn't take.
         // Each is tried in turn without it, and what proves refused is remembered.
         // Only an answer proves which it was; any other failure is passed on, and nothing is learned.
         if (hl != FALLBACK_LANGUAGE) {
-            val r = attempt(endpoint, continuation, fields, FALLBACK_LANGUAGE, gl)
+            val r = attempt(FALLBACK_LANGUAGE, gl)
             if (r is YtResult.Success) return r.also { refusedLanguage = language().trim() }
             if (!r.refused()) return r
         }
         if (gl != FALLBACK_REGION) {
-            val r = attempt(endpoint, continuation, fields, hl, FALLBACK_REGION)
+            val r = attempt(hl, FALLBACK_REGION)
             if (r is YtResult.Success) return r.also { refusedRegion = place() }
             if (!r.refused()) return r
             if (hl != FALLBACK_LANGUAGE) {
-                val both = attempt(endpoint, continuation, fields, FALLBACK_LANGUAGE, FALLBACK_REGION)
+                val both = attempt(FALLBACK_LANGUAGE, FALLBACK_REGION)
                 if (both is YtResult.Success) return both.also { refusedLanguage = language().trim(); refusedRegion = place() }
                 if (!both.refused()) return both
             }
@@ -166,9 +216,9 @@ internal class YouTubeMusicClient(
 
     private fun YtResult<JsonObject>.refused() = this is YtResult.Failure && error == STALE_CLIENT
 
-    private suspend fun attempt(endpoint: String, continuation: Continuation?, fields: JsonObjectBuilder.() -> Unit, hl: String, gl: String): YtResult<JsonObject> {
+    private suspend fun attempt(endpoint: String, continuation: Continuation?, asGuest: Boolean, fields: JsonObjectBuilder.() -> Unit, hl: String, gl: String): YtResult<JsonObject> {
         val cfg = pageConfig()
-        val signedIn = session()
+        val signedIn = if (asGuest) null else session()
         val page = if (signedIn != null) onBehalfOf() else null
         val body = buildJsonObject {
             putJsonObject("context") {
@@ -223,7 +273,13 @@ internal class YouTubeMusicClient(
             in 200..299 -> Unit
             400 -> return YtResult.Failure(STALE_CLIENT)
             401 -> return YtResult.Failure(if (signedIn) YtError.AuthExpired else YtError.AuthRequired)
-            403 -> return YtResult.Failure(if (signedIn) YtError.AuthExpired else YtError.Server(403))
+            // Not the service's own refusal, which is JSON, but Google's page for an address that has asked for
+            // too much at once: a wait, whoever asked. (It read as a sign-in that had ended.)
+            403 -> return YtResult.Failure(
+                if (response.body.firstOrNull { it > ' '.code } == '<'.code.toByte()) YtError.RateLimited(response.retryAfterSeconds?.times(1000))
+                else if (signedIn) YtError.AuthExpired
+                else YtError.Server(403),
+            )
             404 -> return YtResult.Failure(YtError.NotFound("page"))
             429 -> return YtResult.Failure(YtError.RateLimited(response.retryAfterSeconds?.times(1000)))
             else -> return YtResult.Failure(YtError.Server(response.code))
@@ -290,6 +346,8 @@ internal class YouTubeMusicClient(
         /** What's sent in place of a language or country the service refuses. */
         const val FALLBACK_LANGUAGE = "en"
         const val FALLBACK_REGION = "US"
+        private const val GUESTS_AGAIN_MS = 15 * 60 * 1000L
+        private const val GUEST_PATIENCE_MS = 2_500L
         private const val CONFIG_TTL_MS = 6 * 60 * 60 * 1000L
         private const val CONFIG_RETRY_MS = 5 * 60 * 1000L
 

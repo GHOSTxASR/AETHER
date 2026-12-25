@@ -2,16 +2,11 @@ package app.aether.ui.settings
 
 import app.aether.player.CrossfadeRules
 import app.aether.ui.common.rememberPageListState
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.spring
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -31,15 +26,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.geometry.CornerRadius
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.lerp
-import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.role
-import androidx.compose.ui.semantics.selected
-import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.semantics.stateDescription
+import app.aether.core.designsystem.component.PillToggle
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -49,9 +36,7 @@ import app.aether.core.designsystem.art.ArtTreatment
 import app.aether.core.designsystem.component.GlassPill
 import app.aether.core.designsystem.component.GlassSegments
 import app.aether.core.designsystem.component.Glyph
-import app.aether.core.designsystem.component.LightCross
 import app.aether.core.designsystem.component.Txt
-import app.aether.core.designsystem.component.quietClick
 import app.aether.core.designsystem.theme.Ink
 import app.aether.core.designsystem.theme.Space
 import app.aether.core.designsystem.theme.Type
@@ -70,13 +55,14 @@ import app.aether.core.model.Outcome
 import app.aether.core.model.SourceError
 import app.aether.sources.addon.AddonSource
 import app.aether.ui.common.NameDialog
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.ui.semantics.Role
+import app.aether.core.designsystem.component.FingertipLight
+import app.aether.core.designsystem.component.LocalHaptics
+import app.aether.core.designsystem.component.quietClick
+import androidx.compose.ui.unit.Dp
 
-/**
- * Settings, set like the back pages of a magazine rather than a form: numbered heads in spaced
- * capitals over a hairline; each setting named as everything in AETHER is named (the grotesk's
- * capitals) with its reason beneath in the serif; and every control a key of the tab bar's glass,
- * a choice marked by the bar's lit drop sliding to it.
- */
 @Composable
 fun SettingsScreen() {
     val container = LocalContainer.current
@@ -99,16 +85,11 @@ fun SettingsScreen() {
     }
     val haptics by settings.haptics.collectAsStateWithLifecycle()
     val reduce by settings.reduceMotion.collectAsStateWithLifecycle()
-    val efficient by settings.efficient.collectAsStateWithLifecycle()
     val artwork by settings.artwork.collectAsStateWithLifecycle()
     val simpleGlass by settings.simpleGlass.collectAsStateWithLifecycle()
     val timedLyrics by settings.timedLyrics.collectAsStateWithLifecycle()
     val artistArt by settings.artistArt.collectAsStateWithLifecycle()
     val lyricsStyle by settings.lyricsStyle.collectAsStateWithLifecycle()
-    val crossfade by settings.crossfade.collectAsStateWithLifecycle()
-    val automix by settings.automix.collectAsStateWithLifecycle()
-    val replayGain by settings.replayGain.collectAsStateWithLifecycle()
-    val bitPerfect by settings.bitPerfect.collectAsStateWithLifecycle()
     val fullScreen by settings.fullScreen.collectAsStateWithLifecycle()
     val songVideo by settings.songVideo.collectAsStateWithLifecycle()
     val coverWords by settings.coverWords.collectAsStateWithLifecycle()
@@ -117,7 +98,6 @@ fun SettingsScreen() {
     val latinFirst by settings.latinFirst.collectAsStateWithLifecycle()
     val coverLight by settings.coverLight.collectAsStateWithLifecycle()
     val sourcesOff by settings.lyricsSourcesOff.collectAsStateWithLifecycle()
-    val eqShaping by container.equaliser.shaping.collectAsStateWithLifecycle()
     val updatesAutomatic by container.updates.automatic.collectAsStateWithLifecycle()
     val phoneFolders by container.local.folders.collectAsStateWithLifecycle()
     val phoneChoice by container.local.selection.collectAsStateWithLifecycle()
@@ -141,17 +121,19 @@ fun SettingsScreen() {
         }
     }
 
-    LazyColumn(Modifier.fillMaxSize(), state = rememberPageListState(), contentPadding = PaddingValues(bottom = 0.dp)) {
+    val settingsList = rememberPageListState()
+
+
+    LazyColumn(Modifier.fillMaxSize(), state = settingsList, contentPadding = PaddingValues(bottom = 0.dp)) {
         item { BackLine() }
         item {
-            Column(Modifier.fillMaxWidth().padding(horizontal = Space.edge + 12.dp).padding(top = 8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                Txt("Settings", Type.Monument, align = TextAlign.Center)
-                Spacer(Modifier.height(14.dp))
-                Txt("How AETHER sounds, how it moves, and what it keeps.", Type.Aside, color = Ink.Grey, align = TextAlign.Center)
+            SettingsTitle("Settings")
+            SettingsRows {
+                Way("Sound", "Data saver, crossfade, Automix, ReplayGain and the equaliser.", "Open") { actions.nav.open(Route.Sound) }
             }
         }
         item {
-            Section("I", "Account") {
+            Section("Account") {
                 Row(Modifier.fillMaxWidth().padding(vertical = 18.dp), verticalAlignment = Alignment.CenterVertically) {
                     Words(
                         "YouTube Music",
@@ -159,7 +141,7 @@ fun SettingsScreen() {
                         else "Sign in on Google's own page for your Home, library and mixes. AETHER never sees your password.",
                         Modifier.weight(1f),
                     )
-                    Spacer(Modifier.width(18.dp))
+                    Spacer(Modifier.width(WordsToKey))
                     if (session != null) {
                         GlassPill("Sign out", small = true, onClick = {
                             container.account.signOut()
@@ -173,7 +155,7 @@ fun SettingsScreen() {
             }
         }
         item {
-            Section("II", "Sources") {
+            Section("Sources") {
                 Words(
                     "Your own sources",
                     "Add a source by its address: your own server, or a library that speaks the addon protocol BitChord and LastWave use. For a song from YouTube Music, your sources are asked first for an exact copy (the same recording, the same length); the first that has one plays it, lossless when it is, and YouTube Music plays whatever they don't have. AETHER plays open media only, and ships no sources.",
@@ -198,18 +180,13 @@ fun SettingsScreen() {
             }
         }
         item {
-            Section("III", "Music on this phone") {
-                Row(Modifier.fillMaxWidth().padding(vertical = 18.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Words(
-                        "Music folders",
-                        phoneFolders?.let { f -> songsIncluded(f, phoneChoice).let { n -> "${songCount(n)} from the folders you've chosen. Voice notes and other apps' audio are left out unless you add them." } }
-                            ?: "Choose which of the phone's folders AETHER reads. They show on Listen, under On this phone.",
-                        Modifier.weight(1f),
-                    )
-                    Spacer(Modifier.width(18.dp))
-                    GlassPill("Choose", small = true, trailingIcon = Glyph.Forward, onClick = { actions.nav.open(Route.MusicFolders()) })
-                }
-                Rule()
+            Section("Music on this phone") {
+                Way(
+                    "Music folders",
+                    phoneFolders?.let { f -> songsIncluded(f, phoneChoice).let { n -> "${songCount(n)} from the folders you've chosen. Voice notes and other apps' audio are left out unless you add them." } }
+                        ?: "Choose which of the phone's folders AETHER reads. They show on Listen, under On this phone.",
+                    "Choose",
+                ) { actions.nav.open(Route.MusicFolders()) }
                 Row(Modifier.fillMaxWidth().padding(vertical = 18.dp), verticalAlignment = Alignment.CenterVertically) {
                     Words(
                         "Lyrics files",
@@ -217,7 +194,7 @@ fun SettingsScreen() {
                         else "The .lrc files in ${lyricsFolders.joinToString { folderName(it) }}, for the songs beside them, and the words inside every song's own file.",
                         Modifier.weight(1f),
                     )
-                    Spacer(Modifier.width(18.dp))
+                    Spacer(Modifier.width(WordsToKey))
                     GlassPill(if (lyricsFolders.isEmpty()) "Choose" else "Add", small = true, onClick = { pickFolder.launch(null) })
                 }
                 lyricsFolders.forEach { tree ->
@@ -234,47 +211,7 @@ fun SettingsScreen() {
             }
         }
         item {
-            Section("IV", "Sound") {
-                Toggle("Data saver", "Lower-bitrate streams for metered networks. Off plays the best the source has.", efficient) { settings.setEfficient(!efficient) }
-                Choice(
-                    title = "Crossfade",
-                    detail = "The end of one song and the start of the next play together for this many seconds, one going down as the other comes up. Never between an album's songs that run into each other, nor while a DAC plays bit-perfect.",
-                    options = CrossfadeRules.Choices.map { if (it == 0) "Off" else "$it" },
-                    selected = CrossfadeRules.Choices.indexOf(crossfade).coerceAtLeast(0),
-                    onSelect = { settings.setCrossfade(CrossfadeRules.Choices[it]) },
-                )
-                Toggle(
-                    "Automix",
-                    "Each song is listened to first, on the phone: its tempo, beats and bars, its phrases, its key, where the voice is. Then one runs into the next as a DJ would: on the bar, the next song's tempo matched to this one's, the bass handed over, a filter or an echo where it suits, and long only between keys that sit together. A pair that can't be mixed crossfades instead, for the length above or six seconds when that's off. To be measured a song is fetched whole, the next one while this one plays, and then played from what was fetched. Never between an album's songs that run into each other, nor while a DAC plays bit-perfect.",
-                    automix,
-                ) { settings.setAutomix(!automix) }
-                Choice(
-                    title = "ReplayGain",
-                    detail = "Every song brought to one loudness by the levels its file carries (ReplayGain, or Apple's Sound Check), never louder than its own peaks allow. By album, an album's quiet songs stay quiet. Songs without those levels play as they are.",
-                    options = listOf("Off", "By song", "By album"),
-                    selected = replayGain.coerceIn(0, 2),
-                    onSelect = { settings.setReplayGain(it) },
-                )
-                // Android 14's bit-perfect mixer: on older phones there's nothing for the switch to do.
-                if (android.os.Build.VERSION.SDK_INT >= 34) Toggle(
-                    "Bit-perfect to a USB DAC",
-                    "With a USB DAC plugged in, lossless songs go to it untouched, at their own sample rate and bit depth, without Android's mixer. The DAC then sets the volume, so the phone's volume keys may do nothing, and the equaliser, ReplayGain, crossfade and Automix leave those songs alone. Streams, and anything the DAC can't take as it is, play as usual.",
-                    bitPerfect,
-                ) { settings.setBitPerfect(!bitPerfect) }
-                Row(Modifier.fillMaxWidth().padding(vertical = 18.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Words(
-                        "Equaliser",
-                        eqShaping?.let { listOfNotNull(it.group, it.name).joinToString(" ") } ?: "Off. Tunings, corrections measured for your headphones, or a profile of your own.",
-                        Modifier.weight(1f),
-                    )
-                    Spacer(Modifier.width(18.dp))
-                    GlassPill("Open", small = true, trailingIcon = Glyph.Forward, onClick = { actions.nav.open(Route.Equaliser) })
-                }
-                Rule()
-            }
-        }
-        item {
-            Section("V", "Feel") {
+            Section("Feel") {
                 Toggle("Haptics", "A light touch you can feel on the actions that matter.", haptics) { settings.setHaptics(!haptics) }
                 Toggle("Reduce motion", "No stretch, ripples or drifting. Also follows your phone's setting.", reduce) { settings.setReduceMotion(!reduce) }
                 Toggle("Full screen", "Android's bars hidden, the clock above and the keys below, so the page has the whole screen. A swipe from the edge brings them for a moment.", fullScreen) { settings.setFullScreen(!fullScreen) }
@@ -288,23 +225,18 @@ fun SettingsScreen() {
             }
         }
         item {
-            Section("VI", "Now Playing") {
+            Section("Now Playing") {
                 Toggle(
                     "Timed lyrics",
                     "Words in time with the song, word by word where a library has them, from the lyrics libraries below. They're asked together and the best answer is kept; asking sends a song's title, artist, album and length, nothing else. Off, the music service's own words are shown.",
                     timedLyrics,
                 ) { settings.setTimedLyrics(!timedLyrics) }
                 if (timedLyrics) {
-                    Column(Modifier.fillMaxWidth().padding(bottom = 18.dp)) {
-                        Txt("Libraries", Type.Label, color = Ink.Grey, upper = true)
-                        Spacer(Modifier.height(4.dp))
+                    Column(Modifier.fillMaxWidth().padding(top = 18.dp, bottom = 9.dp)) {
+                        Txt("Libraries", Type.Label, color = Ink.Grey, upper = true, modifier = Modifier.padding(bottom = 7.dp))
                         container.lyricsLibraries.forEach { library ->
                             val on = library.id !in sourcesOff
-                            Row(Modifier.fillMaxWidth().padding(top = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                                Words(library.attribution.name, LibraryNotes[library.id], Modifier.weight(1f))
-                                Spacer(Modifier.width(16.dp))
-                                GlassSegments(listOf("Off", "On"), if (on) 1 else 0, { if ((it == 1) != on) settings.setLyricsSource(library.id, !on) })
-                            }
+                            Switched(library.attribution.name, LibraryNotes[library.id], on, 9.dp) { settings.setLyricsSource(library.id, !on) }
                         }
                     }
                     Rule()
@@ -358,7 +290,7 @@ fun SettingsScreen() {
             }
         }
         item {
-            Section("VII", "Artists and albums") {
+            Section("Artists and albums") {
                 Toggle(
                     "Artist and album art",
                     "A portrait, the artist's own lettering and a short film at the head of their page, and an album's moving cover at the head of its, from Apple Music's public pages, for those who have them. It also asks what kind of music your most played artists make, for your Profile. Asking sends the artist's name and the album's title; nothing else. Off, or on the data saver for the films, a page uses what the source gives.",
@@ -367,14 +299,14 @@ fun SettingsScreen() {
             }
         }
         item {
-            Section("VIII", "Your data") {
+            Section("Your data") {
                 Row(Modifier.fillMaxWidth().padding(vertical = 18.dp), verticalAlignment = Alignment.CenterVertically) {
                     Words(
                         "Your playlists",
                         "Bring playlists in from a file or a public playlist's link (Spotify, Apple Music, M3U, CSV, AETHER's own), or keep every one of yours, and your liked songs, in one AETHER file. Nothing is ever doubled.",
                         Modifier.weight(1f),
                     )
-                    Spacer(Modifier.width(16.dp))
+                    Spacer(Modifier.width(WordsToKey))
                     Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         GlassPill("Import", small = true, onClick = { importing = true })
                         GlassPill("Export", small = true, onClick = { exportAll.launch(container.transfer.allFileName()) })
@@ -386,7 +318,7 @@ fun SettingsScreen() {
             }
         }
         item {
-            Section("IX", "Software update") {
+            Section("Software update") {
                 if (container.updates.looksByItself) {
                     Toggle(
                         "Look for updates",
@@ -400,27 +332,30 @@ fun SettingsScreen() {
                         if (container.updates.looksByItself) "The version on this phone." else "A test build: it looks for updates only when asked, and a release installs from GitHub.",
                         Modifier.weight(1f),
                     )
-                    Spacer(Modifier.width(18.dp))
+                    Spacer(Modifier.width(WordsToKey))
                     GlassPill("Check now", small = true, onClick = { container.updates.checkNow() })
                 }
                 Rule()
             }
         }
         item {
-            Section("X", "Privacy") {
+            Section("Privacy") {
                 Paragraph("AETHER has no analytics and no accounts. Your likes, playlists and history stay on this phone. The only requests it makes are the ones that load pages and play music; if you leave them on, the ones for timed lyrics, song video, artist and album art, and a newer AETHER; and, when you paste a playlist's link to bring it in, the one for that playlist's public page, asked for as AETHER. The music on the phone is read on the phone.")
             }
         }
         item {
-            Section("XI", "About") {
-                Spacer(Modifier.height(16.dp))
-                Txt("AETHER ${container.updates.version}", Type.TitleSmall)
+            Section("About") {
+                Words(
+                    "AETHER ${container.updates.version}",
+                    "Free software under the GNU GPL v3. Built on PODIUM's, LastWave's, BitChord's and NewPipe's work, Media3, Coil and Kyant's Backdrop; set in Pinyon Script, EB Garamond, Montserrat and JetBrains Mono (SIL Open Font License).",
+                    Modifier.padding(vertical = 18.dp),
+                )
                 // What went wrong last time AETHER closed by itself: kept on the phone, sent only if you send it.
                 var crash by remember { mutableStateOf(app.aether.CrashNote.read(context)) }
                 crash?.let { note ->
                     Row(Modifier.fillMaxWidth().padding(vertical = 18.dp), verticalAlignment = Alignment.CenterVertically) {
                         Words("AETHER closed by itself", "What went wrong is kept on this phone. Share it with whoever makes AETHER, if you like; nothing is sent otherwise.", Modifier.weight(1f))
-                        Spacer(Modifier.width(12.dp))
+                        Spacer(Modifier.width(WordsToKey))
                         Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             GlassPill("Share", small = true, onClick = {
                                 val send = android.content.Intent(android.content.Intent.ACTION_SEND).setType("text/plain").putExtra(android.content.Intent.EXTRA_TEXT, note)
@@ -430,16 +365,12 @@ fun SettingsScreen() {
                         }
                     }
                 }
-                Paragraph(
-                    "Free software under the GNU GPL v3. Built on PODIUM's, LastWave's, BitChord's and NewPipe's work, Media3, Coil and Kyant's Backdrop; set in Pinyon Script, EB Garamond, Montserrat and JetBrains Mono (SIL Open Font License).",
-                    top = 6.dp,
-                )
             }
         }
         item(key = "colophon") { Colophon() }
     }
     if (importing) app.aether.ui.library.ImportPane(onClose = { importing = false })
-    if (adding) NameDialog("Source address", "https://", onDone = { typed ->
+    if (adding) NameDialog("Source address", "https://", hint = "https://", address = true, onDone = { typed ->
         adding = false
         val address = typed.trim()
         if (address in addresses) {
@@ -511,7 +442,7 @@ private fun AddedSource(
             else -> "$host. Asked first for exact copies of songs from YouTube Music."
         }
         Words(source?.name ?: "A source", state, Modifier.weight(1f))
-        Spacer(Modifier.width(18.dp))
+        Spacer(Modifier.width(WordsToKey))
         Column(horizontalAlignment = Alignment.End) {
             if (source == null) {
                 GlassPill("Try again", small = true, onClick = onRetry)
@@ -574,15 +505,26 @@ private val LibraryNotes = mapOf(
     "kugou" to "Timed by the line, and strong outside the English-speaking catalogue.",
 )
 
-/** A numbered head: the numeral in italic, the name in spaced capitals, a hairline beneath. */
 @Composable
-private fun Section(number: String, title: String, content: @Composable ColumnScope.() -> Unit) {
-    Column(Modifier.separate().fillMaxWidth().padding(horizontal = Space.edge).padding(top = 48.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Txt(number, Type.Aside.copy(fontSize = 15.sp, lineHeight = 18.sp), color = Ink.Dim)
-            Spacer(Modifier.width(12.dp))
-            Txt(title, Type.Label, color = Ink.Grey, upper = true)
-        }
+private fun SettingsTitle(title: String, subtitle: String? = null) {
+    Column(
+        Modifier.fillMaxWidth().padding(horizontal = Space.edge).padding(top = 8.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Txt(title, Type.Monument, align = TextAlign.Center)
+        subtitle?.let { Txt(it, Type.Body, color = Ink.Grey, align = TextAlign.Center) }
+    }
+}
+
+@Composable
+private fun SettingsRows(content: @Composable ColumnScope.() -> Unit) {
+    Column(Modifier.fillMaxWidth().padding(horizontal = Space.edge).padding(top = 20.dp), content = content)
+}
+
+@Composable
+private fun Section(title: String, content: @Composable ColumnScope.() -> Unit) {
+    Column(Modifier.separate().fillMaxWidth().padding(horizontal = Space.edge).padding(top = 36.dp)) {
+        Txt(title, Type.TitleSmall)
         Spacer(Modifier.height(12.dp))
         Rule()
         content()
@@ -597,29 +539,54 @@ private fun Rule() {
 @Composable
 private fun Words(title: String, detail: String?, modifier: Modifier = Modifier) {
     Column(modifier) {
-        Txt(title, Type.TitleSmall)
+        Txt(title, Type.LabelLarge, upper = true)
         if (detail != null) {
             Spacer(Modifier.height(4.dp))
-            Txt(detail, Type.Meta, color = Ink.Grey)
+            Txt(detail, Type.Body, color = Ink.Grey)
         }
     }
 }
 
-/** On or off: the words, and at the right a switch of the tab bar's glass whose lit drop slides to the choice. */
+/** The space between a line's words and its key, in every line. */
+private val WordsToKey = 16.dp
+
+/** A way to another page. The whole line is the key: the words lead there as well as the capsule at their end. */
+@Composable
+private fun Way(title: String, detail: String, key: String, onOpen: () -> Unit) {
+    Row(Modifier.fillMaxWidth().quietClick(onOpen).padding(vertical = 18.dp), verticalAlignment = Alignment.CenterVertically) {
+        Words(title, detail, Modifier.weight(1f))
+        Spacer(Modifier.width(WordsToKey))
+        GlassPill(key, small = true, trailingIcon = Glyph.Forward, onClick = onOpen)
+    }
+    Rule()
+}
+
+/** On or off, with a rule under it. */
 @Composable
 private fun Toggle(title: String, detail: String, on: Boolean, onToggle: () -> Unit) {
+    Switched(title, detail, on, 18.dp, onToggle)
+    Rule()
+}
+
+/** A line that's a switch, all of it, as Android has them: touched on its words, it's thrown the same. [air] is above and below it. */
+@Composable
+private fun Switched(title: String, detail: String?, on: Boolean, air: Dp, onToggle: () -> Unit) {
+    val haptics = LocalHaptics.current
+    val touch = remember { MutableInteractionSource() }
     Row(
         Modifier
             .fillMaxWidth()
-            .semantics(mergeDescendants = false) { role = Role.Switch; stateDescription = if (on) "On" else "Off" }
-            .padding(vertical = 18.dp),
+            .toggleable(value = on, role = Role.Switch, interactionSource = touch, indication = FingertipLight) {
+                haptics.select()
+                onToggle()
+            }
+            .padding(vertical = air),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Words(title, detail, Modifier.weight(1f))
-        Spacer(Modifier.width(16.dp))
-        GlassSegments(listOf("Off", "On"), if (on) 1 else 0, { if ((it == 1) != on) onToggle() })
+        Spacer(Modifier.width(WordsToKey))
+        PillToggle(on, null, title, touch = touch)
     }
-    Rule()
 }
 
 /** One of a few: the words, then the choices on one bar of glass, the chosen one under the lit drop. */
@@ -648,7 +615,7 @@ private fun Erase(title: String, detail: String, onErase: () -> Unit) {
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Words(title, detail, Modifier.weight(1f))
-        Spacer(Modifier.width(16.dp))
+        Spacer(Modifier.width(WordsToKey))
         GlassPill(
             when { done -> "Cleared"; armed -> "Touch again"; else -> "Clear" },
             small = true,
@@ -663,4 +630,63 @@ private fun Erase(title: String, detail: String, onErase: () -> Unit) {
 @Composable
 private fun Paragraph(text: String, top: androidx.compose.ui.unit.Dp = 16.dp) {
     Txt(text, Type.Body.copy(lineHeight = 21.sp), color = Ink.Grey, modifier = Modifier.padding(top = top, bottom = 4.dp))
+}
+
+@Composable
+fun SoundScreen() {
+    val container = LocalContainer.current
+    val settings = container.settings
+    val actions = LocalActions.current
+    val efficient by settings.efficient.collectAsStateWithLifecycle()
+    val crossfade by settings.crossfade.collectAsStateWithLifecycle()
+    val automix by settings.automix.collectAsStateWithLifecycle()
+    val replayGain by settings.replayGain.collectAsStateWithLifecycle()
+    val bitPerfect by settings.bitPerfect.collectAsStateWithLifecycle()
+    val eqShaping by container.equaliser.shaping.collectAsStateWithLifecycle()
+    LazyColumn(
+        Modifier.fillMaxSize(),
+        state = rememberPageListState(),
+        contentPadding = PaddingValues(bottom = 0.dp),
+    ) {
+        item {
+            BackLine()
+            SettingsTitle("Sound", "Playback preferences")
+        }
+        item {
+            SettingsRows {
+                Toggle("Data saver", "Lower-bitrate streams for metered networks. Off plays the best the source has.", efficient) { settings.setEfficient(!efficient) }
+                Choice(
+                    title = "Crossfade",
+                    detail = "Fade one song into the next. Gapless albums and bit-perfect DAC playback stay uninterrupted.",
+                    options = CrossfadeRules.Choices.map { if (it == 0) "Off" else "${it}s" },
+                    selected = CrossfadeRules.Choices.indexOf(crossfade).coerceAtLeast(0),
+                    onSelect = { settings.setCrossfade(CrossfadeRules.Choices[it]) },
+                )
+                Toggle(
+                    "Automix",
+                    "Matches tempo and chooses transitions on your phone. Automix fetches whole songs for analysis. If a pair cannot be mixed, it crossfades for the selected duration, or six seconds when Crossfade is off. Gapless album tracks and bit-perfect DAC playback are exempt.",
+                    automix,
+                ) { settings.setAutomix(!automix) }
+                Choice(
+                    title = "ReplayGain",
+                    detail = "Balance volume using levels saved in each file. By album keeps quiet passages quiet. Songs without level data play unchanged.",
+                    options = listOf("Off", "By song", "By album"),
+                    selected = replayGain.coerceIn(0, 2),
+                    onSelect = { settings.setReplayGain(it) },
+                )
+                // Android 14's bit-perfect mixer: on older phones there's nothing for the switch to do.
+                if (android.os.Build.VERSION.SDK_INT >= 34) Toggle(
+                    "Bit-perfect to a USB DAC",
+                    "With a USB DAC plugged in, lossless songs go to it untouched, at their own sample rate and bit depth, without Android's mixer. The DAC then sets the volume, so the phone's volume keys may do nothing, and the equaliser, ReplayGain, crossfade and Automix leave those songs alone. Streams, and anything the DAC can't take as it is, play as usual.",
+                    bitPerfect,
+                ) { settings.setBitPerfect(!bitPerfect) }
+                Way(
+                    "Equaliser",
+                    eqShaping?.let { listOfNotNull(it.group, it.name).joinToString(" ") } ?: "Off. Tunings, corrections measured for your headphones, or a profile of your own.",
+                    "Open",
+                ) { actions.nav.open(Route.Equaliser) }
+            }
+        }
+        item(key = "colophon") { Colophon() }
+    }
 }

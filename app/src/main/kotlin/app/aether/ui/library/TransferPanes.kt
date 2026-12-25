@@ -1,31 +1,21 @@
 package app.aether.ui.library
 
 import android.content.ClipboardManager
-import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.background
-import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
@@ -36,10 +26,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
@@ -54,8 +41,6 @@ import app.aether.core.designsystem.component.Icon
 import app.aether.core.designsystem.component.Strapline
 import app.aether.core.designsystem.component.Txt
 import app.aether.core.designsystem.component.quietClick
-import app.aether.core.designsystem.glass.GlassWeight
-import app.aether.core.designsystem.glass.liquidGlass
 import app.aether.core.designsystem.theme.Ink
 import app.aether.core.designsystem.theme.Type
 import app.aether.core.transfer.ImportFormat
@@ -64,6 +49,9 @@ import app.aether.ui.LocalActions
 import app.aether.ui.Route
 import app.aether.ui.common.LocalContainer
 import kotlinx.coroutines.launch
+import app.aether.ui.common.Dialog
+import app.aether.ui.common.DialogHead
+import app.aether.ui.common.PaneRule
 
 /**
  * Bringing playlists in, on a pane of glass: from a file (AETHER's own, M3U, CSV, a list of songs,
@@ -87,8 +75,9 @@ fun ImportPane(onClose: () -> Unit) {
         if (state is Transfer.State.Done || state is Transfer.State.Failed) transfer.dismiss()
         onClose()
     }
-    BackHandler(onBack = close)
-    Pane("Import", onDismiss = close) {
+    Dialog(close) {
+        DialogHead("Import", close)
+        Spacer(Modifier.height(20.dp))
         when (val s = state) {
             Transfer.State.Idle -> Choose(onFile = { pick.launch(arrayOf("*/*")) }, onLink = transfer::importLink)
             is Transfer.State.Reading -> Working(s.what, detail = null, fraction = null, onStop = transfer::stop)
@@ -125,8 +114,8 @@ private fun Choose(onFile: () -> Unit, onLink: (String) -> Unit) {
         color = Ink.Grey,
         align = TextAlign.Center,
     )
-    Spacer(Modifier.height(26.dp))
-    Hairline()
+    Spacer(Modifier.height(24.dp))
+    PaneRule()
     Spacer(Modifier.height(24.dp))
     Strapline("Or a playlist's link")
     Spacer(Modifier.height(14.dp))
@@ -144,9 +133,9 @@ private fun Choose(onFile: () -> Unit, onLink: (String) -> Unit) {
         )
     }
     Spacer(Modifier.height(8.dp))
-    Hairline()
+    PaneRule()
     Spacer(Modifier.height(16.dp))
-    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         // Read only when touched: what's on the clipboard is the listener's.
         GlassPill("Paste", small = true, onClick = {
             val clip = runCatching { context.getSystemService(ClipboardManager::class.java)?.primaryClip?.getItemAt(0)?.coerceToText(context)?.toString() }.getOrNull()
@@ -214,7 +203,7 @@ private fun Report(summary: Transfer.Summary, onOpen: (Long) -> Unit, onDone: ()
             }
             if (b.playlistId != null) Icon(Glyph.Forward, size = 12.dp, color = Ink.Dim)
         }
-        Hairline()
+        PaneRule()
     }
     if (summary.liked > 0 || summary.likedMissing.isNotEmpty()) {
         Column(Modifier.fillMaxWidth().padding(vertical = 12.dp)) {
@@ -222,7 +211,7 @@ private fun Report(summary: Transfer.Summary, onOpen: (Long) -> Unit, onDone: ()
             Spacer(Modifier.height(3.dp))
             Txt(listOfNotNull(if (summary.liked > 0) "${songs(summary.liked)} liked" else "None new", missing(summary.likedMissing.size)).joinToString("  ·  "), Type.Meta, color = Ink.Grey)
         }
-        Hairline()
+        PaneRule()
     }
     if (summary.playlists.any { it.partial }) {
         Spacer(Modifier.height(16.dp))
@@ -291,11 +280,13 @@ fun ExportPane(playlistId: Long, title: String, onClose: () -> Unit) {
             }
         }
     }
-    BackHandler(onBack = onClose)
-    Pane("Export", onDismiss = onClose) {
+    Dialog(onClose) {
+        DialogHead("Export", onClose)
+        Spacer(Modifier.height(20.dp))
         Txt(title, Type.Display, align = TextAlign.Center, maxLines = 2)
         Spacer(Modifier.height(18.dp))
-        for (format in Transfer.Format.entries) {
+        Transfer.Format.entries.forEachIndexed { i, format ->
+            if (i > 0) PaneRule()
             Row(
                 Modifier.fillMaxWidth().quietClick { launchers.getValue(format).launch(transfer.fileName(title, format)) }.padding(vertical = 14.dp),
                 verticalAlignment = Alignment.CenterVertically,
@@ -308,38 +299,6 @@ fun ExportPane(playlistId: Long, title: String, onClose: () -> Unit) {
                 Spacer(Modifier.width(12.dp))
                 Icon(Glyph.Forward, size = 12.dp, color = Ink.Dim)
             }
-            Hairline()
         }
     }
-}
-
-/** A pane of glass over the room, as the naming dialog's: touch outside it to close it. */
-@Composable
-private fun Pane(label: String, onDismiss: () -> Unit, content: @Composable ColumnScope.() -> Unit) {
-    val tallest = (LocalConfiguration.current.screenHeightDp * 0.82f).dp
-    Box(
-        Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.6f)).pointerInput(Unit) { detectTapGestures { onDismiss() } }.imePadding(),
-        contentAlignment = Alignment.Center,
-    ) {
-        Column(
-            Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 24.dp)
-                .heightIn(max = tallest)
-                .liquidGlass(RoundedCornerShape(28.dp), GlassWeight.Pane)
-                .pointerInput(Unit) { detectTapGestures { } }
-                .verticalScroll(rememberScrollState())
-                .padding(28.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-        ) {
-            Txt(label, Type.Label, color = Ink.Grey, upper = true)
-            Spacer(Modifier.height(18.dp))
-            content()
-        }
-    }
-}
-
-@Composable
-private fun Hairline() {
-    Box(Modifier.fillMaxWidth().height(0.5.dp).background(Ink.Hairline))
 }

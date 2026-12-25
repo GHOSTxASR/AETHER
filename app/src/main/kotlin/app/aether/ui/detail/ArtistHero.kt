@@ -39,7 +39,6 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.Lifecycle
@@ -60,7 +59,6 @@ import app.aether.core.designsystem.art.Picture
 import app.aether.core.designsystem.art.Pictures
 import app.aether.core.designsystem.art.TreatedArtwork
 import app.aether.core.designsystem.component.Strapline
-import app.aether.core.designsystem.component.Txt
 import app.aether.core.designsystem.theme.Motion
 import app.aether.core.designsystem.theme.Space
 import app.aether.core.designsystem.theme.Type
@@ -73,6 +71,9 @@ import app.aether.ui.LocalRoomsHidden
 import app.aether.ui.common.LocalContainer
 import app.aether.ui.pageLanded
 import app.aether.ui.placedWhile
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 
 /** A little taller than it's wide: a portrait fills it without being cropped into. */
 internal const val HeroAspect = 0.94f
@@ -165,9 +166,16 @@ fun ArtistHero(page: ArtistPage) {
                 },
             )
         }
-        Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0f to Color.Black.copy(alpha = 0.5f), 0.35f to Color.Transparent, 1f to Color.Black)))
+        Box(Modifier.fillMaxSize().background(PictureFade))
         Column(Modifier.align(Alignment.BottomCenter).padding(bottom = 18.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-            Box(contentAlignment = Alignment.BottomCenter) {
+            Box(
+                Modifier.semantics {
+                    heading()
+                    // Said as well as seen: a picture of a name has none to read out.
+                    if (logo != null) contentDescription = page.artist.name
+                },
+                contentAlignment = Alignment.BottomCenter,
+            ) {
                 // As large as the screen allows, whole words only: "PinkPantheress" shrinks to fit rather
                 // than leaving "ss" alone on a line, and a name of several words is set smaller.
                 app.aether.core.designsystem.component.FittedName(
@@ -323,3 +331,6 @@ private fun filmMatrix(): ColorMatrix {
     val b = 0.0722f * contrast
     return ColorMatrix(floatArrayOf(r, g, b, 0f, offset, r, g, b, 0f, offset, r, g, b, 0f, offset, 0f, 0f, 0f, 1f, 0f))
 }
+
+/** Dark at the top for the back key, as an album's is, and falling away to the page's black at the foot. */
+private val PictureFade = Brush.verticalGradient(*KeyShade, 1f to Color.Black)

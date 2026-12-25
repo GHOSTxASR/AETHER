@@ -27,8 +27,8 @@ android {
         minSdk = 29
         targetSdk = 36
         // major * 1,000,000 + minor * 1,000 + patch, so it only ever rises.
-        versionCode = 3_001_001
-        versionName = "3.1.1"
+        versionCode = 3_002_000
+        versionName = "3.2.0"
         // The TV's receiver: AETHER's own (site/cast/, once registered with Google Cast and its id
         // given here as -Paether.castReceiverId=XXXXXXXX or in gradle.properties), or Google's standard
         // one, which plays the music on its own plain screen. docs/cast.md says how.
@@ -53,8 +53,9 @@ android {
         }
         release {
             // Not shrunk: what's released is the same code that's tested on the phone every day, and
-            // nothing can go missing that only reflection asks for. The libraries' baseline profiles
-            // are still installed (profileinstaller), so the first run is already compiled.
+            // nothing can go missing that only reflection asks for. Android compiles what
+            // src/main/baseline-prof.txt lists as it installs an update AETHER fetched itself
+            // (update/InstallProfile.kt); one installed by its APK alone, once the phone lies idle.
             sideBySide?.let { applicationIdSuffix = it }
             isMinifyEnabled = false
             isShrinkResources = false
@@ -83,6 +84,8 @@ android {
         }
     }
 }
+
+composeCompiler { stabilityConfigurationFiles.add(rootProject.layout.projectDirectory.file("compose-stability.conf")) }
 
 tasks.withType<KotlinCompile>().configureEach {
     compilerOptions { jvmTarget.set(JvmTarget.JVM_17) }

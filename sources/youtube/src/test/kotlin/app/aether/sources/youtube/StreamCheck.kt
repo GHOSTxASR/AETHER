@@ -36,6 +36,36 @@ fun main(args: Array<String>) = runBlocking {
         }
         if (options["diagnose"] == "true") resolver.diagnose(id).forEach { (app, answer) -> println("    $app: $answer") }
         if (options["diagnose"] == "formats") resolver.diagnoseFormats(id).forEach { println("    $it") }
+        // Guest after guest, each new: whether one that's refused stays refused, for this song and for others.
+        if (options["diagnose"] == "guests") repeat(options["count"]?.toIntOrNull() ?: 10) { n ->
+            val log = java.util.Collections.synchronizedList(mutableListOf<String>())
+            val watched = OkHttpClient.Builder().addNetworkInterceptor { chain ->
+                val r = chain.proceed(chain.request())
+                val url = chain.request().url
+                log += (if (url.host.endsWith("googlevideo.com")) "audio" else url.encodedPath.substringAfterLast('/')) + " " + r.code
+                r
+            }.build()
+            val guest = YouTubeStreamResolver(watched, region = { region })
+            for (song in listOf(id) + options["others"].orEmpty().split('+').filter { it.isNotBlank() }) {
+                log.clear()
+                val answer = guest.resolve(song)
+                println("    guest ${n + 1}, $song: ${if (answer is Outcome.Ok) "serves" else (answer as Outcome.Err).error.toString()}  [${log.joinToString()}]")
+            }
+        }
+        // Asked for over one internet and fetched over the other, as a phone with both can end up doing.
+        if (options["diagnose"] == "internet") for (asked in listOf(4, 6)) for (fetched in listOf(4, 6)) {
+            val answer = YouTubeStreamResolver(OkHttpClient.Builder().dns(Split(asked, fetched)).build(), region = { region }).resolve(id)
+            println("    asked over IPv$asked, fetched over IPv$fetched: " + if (answer is Outcome.Ok) "serves" else (answer as Outcome.Err).error)
+        }
     }
     if (failed > 0) exitProcess(1)
+}
+
+/** Names looked up in one internet only: YouTube's own hosts in [asked]'s, the audio's in [fetched]'s. */
+private class Split(private val asked: Int, private val fetched: Int) : okhttp3.Dns {
+    override fun lookup(hostname: String): List<java.net.InetAddress> {
+        val six = (if (hostname.endsWith("googlevideo.com")) fetched else asked) == 6
+        return okhttp3.Dns.SYSTEM.lookup(hostname).filter { (it is java.net.Inet6Address) == six }
+            .ifEmpty { throw java.net.UnknownHostException("$hostname has no IPv${if (six) 6 else 4}") }
+    }
 }

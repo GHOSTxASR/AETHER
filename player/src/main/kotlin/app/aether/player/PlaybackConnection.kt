@@ -3,6 +3,7 @@ package app.aether.player
 import android.content.ComponentName
 import android.content.Context
 import androidx.media3.common.C
+import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
@@ -109,7 +110,7 @@ class PlaybackConnection(private val context: Context, private val scope: Corout
     /** Replaces the queue with [tracks] and plays from [index]. */
     fun play(tracks: List<Track>, index: Int = 0, positionMs: Long = 0) = with { c ->
         if (tracks.isEmpty()) return@with
-        c.setMediaItems(tracks.map { it.toMediaItem() }, index.coerceIn(0, tracks.lastIndex), positionMs)
+        c.setMediaItems(items(tracks), index.coerceIn(0, tracks.lastIndex), positionMs)
         c.shuffleModeEnabled = false
         c.prepare()
         c.play()
@@ -117,19 +118,19 @@ class PlaybackConnection(private val context: Context, private val scope: Corout
 
     fun playNext(tracks: List<Track>) = with { c ->
         if (c.mediaItemCount == 0) return@with play(tracks)
-        c.addMediaItems(c.currentMediaItemIndex + 1, tracks.map { it.toMediaItem() })
+        c.addMediaItems(c.currentMediaItemIndex + 1, items(tracks))
     }
 
     fun addToQueue(tracks: List<Track>) = with { c ->
         if (c.mediaItemCount == 0) return@with play(tracks)
-        c.addMediaItems(tracks.map { it.toMediaItem() })
+        c.addMediaItems(items(tracks))
     }
 
     /** Appends what follows the current track (its radio), so playback never runs out. */
     fun extend(tracks: List<Track>) = with { c ->
         val known = (0 until c.mediaItemCount).map { c.getMediaItemAt(it).mediaId }.toSet()
         val fresh = tracks.filter { it.id.value !in known }
-        if (fresh.isNotEmpty()) c.addMediaItems(fresh.map { it.toMediaItem() })
+        if (fresh.isNotEmpty()) c.addMediaItems(items(fresh))
     }
 
     /** A song in the queue told better (same song, same sound): its words change where it stands. */
@@ -146,7 +147,8 @@ class PlaybackConnection(private val context: Context, private val scope: Corout
         when {
             c.playbackState == Player.STATE_ENDED -> { c.seekTo(0, 0); c.play() }
             c.playbackState == Player.STATE_IDLE -> { c.prepare(); c.play() }
-            c.isPlaying -> c.pause()
+            // Still loading, but on its way to being heard: the key says pause, so it pauses.
+            c.isPlaying || c.playWhenReady && c.playbackState == Player.STATE_BUFFERING -> c.pause()
             else -> c.play()
         }
     }
@@ -182,8 +184,14 @@ class PlaybackConnection(private val context: Context, private val scope: Corout
 
     // --- State ---
 
-    /** Tracks already read from the session, by song, with what they were read from. */
+    /** Tracks already read from the session, or sent to it, by song, with what they were read from. */
     private val known = HashMap<String, Pair<String, Track>>()
+
+    /** [tracks] as the session takes them. They're known on their way out, so the queue that comes back is these same songs, none unpacked. */
+    private fun items(tracks: List<Track>): List<MediaItem> = tracks.map { t -> t.toMediaItem().also { known[it.mediaId] = it.mark() to t } }
+
+    /** What a song in the session is recognised by: while this is the same, so is the song. */
+    private fun MediaItem.mark(): String = "${mediaMetadata.title}\u0000${mediaMetadata.artist}\u0000${mediaMetadata.durationMs}"
 
     /**
      * The queue as the session has it. A song read before, with the same name, artist and length, is
@@ -194,8 +202,7 @@ class PlaybackConnection(private val context: Context, private val scope: Corout
         val seen = HashSet<String>()
         val next = (0 until c.mediaItemCount).mapNotNull { i ->
             val item = c.getMediaItemAt(i)
-            val meta = item.mediaMetadata
-            val mark = "${meta.title}\u0000${meta.artist}\u0000${meta.durationMs}"
+            val mark = item.mark()
             seen += item.mediaId
             known[item.mediaId]?.takeIf { it.first == mark }?.second
                 ?: item.toTrack()?.also { known[item.mediaId] = mark to it }
@@ -206,16 +213,15 @@ class PlaybackConnection(private val context: Context, private val scope: Corout
 
     private fun publish() {
         val c = controller ?: return
-        val status = when {
-            c.playerError != null -> PlaybackStatus.ERROR
-            c.mediaItemCount == 0 -> PlaybackStatus.IDLE
-            seeking -> PlaybackStatus.SEEKING
-            c.playbackState == Player.STATE_ENDED -> PlaybackStatus.ENDED
-            c.playbackState == Player.STATE_BUFFERING -> if (readyOnce) PlaybackStatus.BUFFERING else PlaybackStatus.LOADING
-            c.isPlaying -> PlaybackStatus.PLAYING
-            c.playbackState == Player.STATE_IDLE -> PlaybackStatus.PAUSED
-            else -> PlaybackStatus.PAUSED
-        }
+        val status = statusOf(
+            c.playbackState,
+            wanted = c.playWhenReady,
+            sounding = c.isPlaying,
+            empty = c.mediaItemCount == 0,
+            failed = c.playerError != null,
+            seeking = seeking,
+            heardBefore = readyOnce,
+        )
         val next = PlaybackState(
             status = status,
             queue = queue,
@@ -234,6 +240,7 @@ class PlaybackConnection(private val context: Context, private val scope: Corout
             error = c.playerError?.let { describe(it) },
             outputDevice = route.getString(EXTRA_OUTPUT),
             bitPerfect = route.getBoolean(EXTRA_BIT_PERFECT, false),
+            wanted = c.playWhenReady,
         )
         // Where the song is moves on its own flow ([position]): an event that changed nothing but the
         // position or how much is buffered (the player reports one each time it loads a little more)
@@ -278,6 +285,22 @@ class PlaybackConnection(private val context: Context, private val scope: Corout
 
         override fun onTimelineChanged(timeline: Timeline, reason: Int) = Unit
     }
+}
+
+/**
+ * Where playback stands, from what the player says. A song being fetched is loading only while it's
+ * [wanted]: the queue put back as the app starts is fetched too, so it can start at once, and it was shown
+ * as a song about to play, with a pause key, when nothing was. Nor is it an error, before anyone has asked
+ * to hear it, that the service wouldn't give it just then: touched, it's asked for again.
+ */
+internal fun statusOf(state: Int, wanted: Boolean, sounding: Boolean, empty: Boolean, failed: Boolean, seeking: Boolean, heardBefore: Boolean): PlaybackStatus = when {
+    failed && wanted -> PlaybackStatus.ERROR
+    empty -> PlaybackStatus.IDLE
+    seeking -> PlaybackStatus.SEEKING
+    state == Player.STATE_ENDED -> PlaybackStatus.ENDED
+    state == Player.STATE_BUFFERING && wanted -> if (heardBefore) PlaybackStatus.BUFFERING else PlaybackStatus.LOADING
+    sounding -> PlaybackStatus.PLAYING
+    else -> PlaybackStatus.PAUSED
 }
 
 /** What the decoder of [this]'s selected audio says it is: measured, never claimed. */

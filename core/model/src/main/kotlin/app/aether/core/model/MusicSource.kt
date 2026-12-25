@@ -16,7 +16,7 @@ sealed interface SourceError {
     data class NotFound(val what: String) : SourceError
 
     /** Known, but not playable here (region, age, gone from every stream). */
-    data class NotPlayable(val reason: String?) : SourceError
+    data class NotPlayable(val reason: String?, val retryable: Boolean = false) : SourceError
 
     /** This source doesn't offer this. */
     data object Unsupported : SourceError
@@ -131,6 +131,12 @@ interface MusicSource {
     suspend fun setAccountLiked(track: Track, liked: Boolean): Outcome<Unit> = unsupported()
 
     suspend fun album(id: MediaId): Outcome<AlbumPage> = unsupported()
+
+    /**
+     * The album's page, given to [early] as soon as it can be read, where some of its songs take longer to be
+     * known: every song is in its place there, but it isn't the page to play from. The answer is.
+     */
+    suspend fun album(id: MediaId, early: (AlbumPage) -> Unit): Outcome<AlbumPage> = album(id)
     suspend fun artist(id: MediaId): Outcome<ArtistPage> = unsupported()
     suspend fun playlist(id: MediaId): Outcome<PlaylistPage> = unsupported()
     suspend fun tracksMore(token: PageToken): Outcome<Page<Track>> = unsupported()

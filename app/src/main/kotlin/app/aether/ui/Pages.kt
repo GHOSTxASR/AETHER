@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.wrapContentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.Stable
@@ -36,6 +37,7 @@ import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.runtime.structuralEqualityPolicy
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -84,6 +86,7 @@ import app.aether.ui.detail.ArtistScreen
 import app.aether.ui.detail.BrowseScreen
 import app.aether.ui.detail.ChartsScreen
 import app.aether.ui.detail.FolderHeadWidth
+import app.aether.ui.detail.MixesScreen
 import app.aether.ui.detail.MoodsScreen
 import app.aether.ui.detail.PlaylistScreen
 import app.aether.ui.detail.SleeveActions
@@ -97,6 +100,8 @@ import app.aether.ui.search.SearchScreen
 import app.aether.ui.settings.SettingsScreen
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlin.math.abs
@@ -147,6 +152,17 @@ fun Pages(nav: Navigator, flight: FolderFlight, watcher: NestedScrollConnection,
     val lastScroll = remember { longArrayOf(0L) }
     SideEffect { if (nav.tab !in made) made = made + nav.tab }
     LaunchedEffect(nav.tab) { nav.rail.go(nav.tab, animate = !reduce) }
+    // The room you're in, chosen again: its page goes back to its top, as on every phone; there already, it
+    // does what it has for that.
+    LaunchedEffect(Unit) {
+        snapshotFlow { nav.again }.drop(1).collectLatest {
+            val page = nav.top
+            val list = page.list
+            if (list != null && list.canScrollBackward) list.animateScrollToItem(0) else page.again?.invoke()
+        }
+    }
+    // A finger on a room that hasn't had its turn yet (below): it's made there and then.
+    LaunchedEffect(Unit) { snapshotFlow { nav.rail.expected }.collect { if (it != null && it !in made) made = made + it } }
     // The other rooms are made shortly after the first has landed, one at a time and never under a
     // moving finger, so the first time you go to one it's simply there.
     LaunchedEffect(Unit) {
@@ -198,7 +214,8 @@ private fun Room(
     onScrolled: () -> Unit,
 ) {
     val rail = nav.rail
-    val onShow = nav.tab == tab
+    // Each room asks only whether it's the one, so changing rooms composes the two it concerns.
+    val onShow by remember(tab) { derivedStateOf { nav.tab == tab } }
     val showing by remember(tab) { derivedStateOf { rail.showing(tab) } }
     // A drag handed on by a page leaving flings its list from here, where it outlives that page.
     val keep = rememberCoroutineScope()
@@ -226,11 +243,12 @@ private fun Room(
             .then(if (onShow) Modifier else Modifier.clearAndSetSemantics { })
             .nestedScroll(connection),
     ) {
-        val pages = nav.pagesOf(tab)
+        // The same list for as long as its pages are the same, so a page nothing happened to is left alone.
+        val pages by remember(tab) { derivedStateOf(structuralEqualityPolicy()) { nav.pagesOf(tab) } }
         pages.forEachIndexed { i, page ->
             key(page.id) {
                 // Everything over it, nearest first: what it drifts and dims under, and what hides it.
-                val over = pages.subList(i + 1, pages.size)
+                val over = remember(pages, i) { pages.subList(i + 1, pages.size) }
                 Page(page, over, tab, nav, holder, flight, paused, keep, fling)
                 // Its folder in the air flies just over it: over the page it leaves and the one it lands
                 // in, and under any page opened since, which comes in over it as it goes on home.
@@ -291,9 +309,11 @@ private fun Page(
     // either way at the thumb's speed. Android's own back animation never runs over it; at a room's first
     // page there's nothing here to go back to, and the gesture is Android's, leaving the app. Before the
     // page's own content, so a field or a pane on it is closed first.
-    val onTop = !root && over.isEmpty() && page.phase == PagePhase.Open && nav.tab == tab && !reduce
+    val onTop by remember(page, over, tab, reduce, paused) {
+        derivedStateOf { !root && over.isEmpty() && page.phase == PagePhase.Open && nav.tab == tab && !reduce && !paused() }
+    }
     val width = LocalView.current.width.toFloat()
-    PredictiveBackHandler(enabled = PredictiveBack && onTop && !paused()) { progress ->
+    PredictiveBackHandler(enabled = PredictiveBack && onTop) { progress ->
         try {
             var startX = Float.NaN
             var from = 0f
@@ -492,7 +512,9 @@ private fun Screen(route: Route) {
         is Route.Browse -> BrowseScreen(route.destination, route.title)
         Route.Charts -> ChartsScreen()
         Route.Moods -> MoodsScreen()
+        Route.Mixes -> MixesScreen()
         Route.Settings -> SettingsScreen()
+        Route.Sound -> app.aether.ui.settings.SoundScreen()
         Route.Equaliser -> app.aether.ui.settings.EqualiserScreen()
         is Route.OnThisPhone -> app.aether.ui.library.OnThisPhoneScreen(route.path)
         Route.Kept -> app.aether.ui.library.KeptScreen()
@@ -512,20 +534,21 @@ fun pageLanded(): Boolean {
 }
 
 /**
- * How many rows of a folder page's list may be made by now. Making the whole visible list in one frame
- * was a frame of 70 to 120 ms; instead the rows are made a few a frame from the page's second frame,
- * shown as they're made: the screen's worth is there within four frames, while the page is still
- * mostly off to the right, and all of it long before it lands. Read it inside the list's content, so
- * only the list is asked again.
+ * How many rows of a page's list may be made by now. Making the whole visible list in one frame
+ * was a frame of 70 to 120 ms; instead the rows are made a few a frame from the frame after they're
+ * [here], shown as they're made: the screen's worth is there within four frames, while the page is still
+ * mostly off to the right, and all of it long before it lands. What comes from the service comes when it
+ * comes, often with the page still on its way: it's made the same way, from when it's here, or the slide
+ * stopped for it. Read it inside the list's content, so only the list is asked again.
  */
 @Composable
-fun rememberStagedRows(): State<Int> {
+fun rememberStagedRows(here: Boolean = true): State<Int> {
     val page = LocalPage.current
-    val staged = remember(page) { mutableIntStateOf(if (page == null || page.landed) Int.MAX_VALUE else 0) }
-    if (page != null) LaunchedEffect(page) {
-        if (staged.intValue == Int.MAX_VALUE) return@LaunchedEffect
+    val staged = remember(page) { mutableIntStateOf(if (page == null || (here && page.landed)) Int.MAX_VALUE else 0) }
+    if (page != null) LaunchedEffect(page, here) {
+        if (!here || staged.intValue == Int.MAX_VALUE) return@LaunchedEffect
         withFrameNanos { }
-        while (!page.landed && staged.intValue < MostStaged) {
+        while (staged.intValue < MostStaged) {
             staged.intValue += RowsPerFrame
             withFrameNanos { }
         }
@@ -534,10 +557,17 @@ fun rememberStagedRows(): State<Int> {
     return staged
 }
 
-private const val RowsPerFrame = 3
+/**
+ * How many of a page's shelves may be made by now, of the [rows] that may: one, a heading and its cards, or
+ * one row of a grid's pictures, is as much as a frame's rows.
+ */
+fun shelvesOf(rows: Int): Int = if (rows == Int.MAX_VALUE) rows else rows / RowsPerFrame
+
+internal const val RowsPerFrame = 3
 private const val MostStaged = 24
 
 /** A folder as it was touched: enough to draw it open on its page before the page has loaded. */
+@Immutable
 data class FolderPreview(val key: String, val title: String, val detail: String?, val artwork: Artwork, val files: List<FolderFile>)
 
 /** Where a folder stands in a list: the page it's on and its name there. Found again by these, every frame. */
@@ -726,7 +756,7 @@ private fun FlyingFolder(trip: FolderTrip, flight: FolderFlight, over: List<Page
  * that page, and it flies back into its place when the page is left.
  */
 @Composable
-fun FolderLink(preview: FolderPreview, route: Route, modifier: Modifier = Modifier) {
+fun FolderLink(preview: FolderPreview, route: Route, modifier: Modifier = Modifier, width: Dp = FolderLinkWidth) {
     val actions = LocalActions.current
     val flight = actions.flight
     val page = LocalPage.current
@@ -742,17 +772,17 @@ fun FolderLink(preview: FolderPreview, route: Route, modifier: Modifier = Modifi
         detail = preview.detail,
         artwork = preview.artwork,
         files = preview.files,
-        onOpen = { actions.openFolder(preview, route, pose, slot.takeIf { !reduce }, FolderLinkWidth) },
+        onOpen = { actions.openFolder(preview, route, pose, slot.takeIf { !reduce }, width) },
         pose = pose,
-        width = FolderLinkWidth,
+        width = width,
         modifier = modifier
             .then(if (slot != null) Modifier.anchor(flight.anchors, slot) else Modifier)
             .graphicsLayer { alpha = if (slot != null && flight.hides(slot)) 0f else 1f },
     )
 }
 
-/** How wide a folder stands in a list. */
-private val FolderLinkWidth = 168.dp
+/** How wide a folder stands on a shelf. */
+internal val FolderLinkWidth = 168.dp
 
 private var folderCopies = 0L
 

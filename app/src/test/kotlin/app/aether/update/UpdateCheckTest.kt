@@ -34,7 +34,7 @@ class UpdateCheckTest {
         override fun allowed() = true
         override fun permissionPage() = Intent()
         override fun inspect(file: File) = ApkCheck.UPDATE
-        override fun install(file: File) = Unit
+        override fun install(file: File, compiled: Boolean) = Unit
     }
 
     private fun TestScope.center(net: Net, store: Store, clock: Long) = UpdateCenter(

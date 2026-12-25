@@ -15,6 +15,9 @@ import androidx.compose.ui.graphics.Paint
 import androidx.compose.ui.graphics.drawOutline
 import androidx.compose.ui.graphics.drawscope.ContentDrawScope
 import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.scale
+import androidx.compose.ui.geometry.Offset
+import app.aether.core.designsystem.theme.Corners
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.layer.CompositingStrategy
 import androidx.compose.ui.graphics.layer.GraphicsLayer
@@ -97,30 +100,36 @@ internal class ShadowNode(
             val radius = shadow.radius.toPx()
             val offsetX = shadow.offset.x.toPx()
             val offsetY = shadow.offset.y.toPx()
+            // AETHER: the dock changes bounds throughout a fold, so the retained
+            // shadow is rebuilt each frame. Only halve the resolution of the broad
+            // default shadow. Canvas scales its mask filter with the outline.
+            val resolution = if (shadow == Shadow.Default && shapeProvider.innerShape === Corners.Pill) 0.5f else 1f
             val shadowSize = IntSize(
-                ceil(size.width + radius * 4f + offsetX).toInt(),
-                ceil(size.height + radius * 4f + offsetY).toInt()
+                ceil((size.width + radius * 4f + offsetX) * resolution).toInt(),
+                ceil((size.height + radius * 4f + offsetY) * resolution).toInt()
             )
             shadowLayer.alpha = shadow.alpha
             shadowLayer.blendMode = shadow.blendMode
-            val key = listOf(size, layoutDirection, density.density, shadow.radius, shadow.offset, shadow.color, shapeProvider.shape)
+            val key = listOf(size, layoutDirection, density.density, shadow.radius, shadow.offset, shadow.color, shapeProvider.shape, resolution)
             if (key != recordedFor) {
                 val outline = shapeProvider.shape.createOutline(size, layoutDirection, density)
                 configurePaint(shadow)
                 shadowLayer.record(shadowSize) {
-                    translate(radius * 2f + offsetX, radius * 2f + offsetY) {
-                        val canvas = drawContext.canvas
-                        canvas.drawOutline(outline, paint)
-                        canvas.translate(-offsetX, -offsetY)
-                        canvas.drawOutline(outline, ShadowMaskPaint)
-                        canvas.translate(offsetX, offsetY)
+                    scale(resolution, pivot = Offset.Zero) {
+                        translate(radius * 2f + offsetX, radius * 2f + offsetY) {
+                            val canvas = drawContext.canvas
+                            canvas.drawOutline(outline, paint)
+                            canvas.translate(-offsetX, -offsetY)
+                            canvas.drawOutline(outline, ShadowMaskPaint)
+                            canvas.translate(offsetX, offsetY)
+                        }
                     }
                 }
                 recordedFor = key
             }
 
             translate(-radius * 2f, -radius * 2f) {
-                drawLayer(shadowLayer)
+                scale(1f / resolution, pivot = Offset.Zero) { drawLayer(shadowLayer) }
             }
         }
 

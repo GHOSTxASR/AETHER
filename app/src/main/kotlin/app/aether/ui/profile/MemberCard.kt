@@ -14,7 +14,6 @@ import android.graphics.Bitmap
 import android.graphics.Paint
 import android.net.Uri
 import android.provider.MediaStore
-import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -113,6 +112,13 @@ import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
+import androidx.activity.compose.PredictiveBackHandler
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.ui.draw.drawBehind
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.isActive
 
 /** What goes on a Profile's card. */
 class CardData(
@@ -187,6 +193,7 @@ class CardExport(private val scope: CoroutineScope, private val settings: Settin
 }
 
 private val Rise = FluidSpring(0.6f, 0.86f)
+private val Falls = FluidSpring(0.34f, 1f)
 private val Settle = FluidSpring(0.5f, 0.75f)
 
 /** Where the light rests, and so how the card is saved. */
@@ -213,14 +220,38 @@ fun MetalCardOverlay(export: CardExport, onSaved: (String) -> Unit) {
     val lightY = remember { Glide(RestY) }
     var saved by remember(content) { mutableStateOf<Uri?>(null) }
     var busy by remember(content) { mutableStateOf(true) }
-    BackHandler { export.close() }
+    // It goes back down the way it came up, and the page is there behind it as it does.
+    var leaving by remember(content) { mutableStateOf(false) }
+    // Put away before it's made, it isn't made: nothing is saved, and Android's share sheet doesn't come up over the page.
+    val making = remember(content) { arrayOfNulls<Job>(1) }
+    val close = {
+        if (!leaving) {
+            leaving = true
+            making[0]?.cancel()
+            scope.launch {
+                if (!reduce) rise.to(0f, Falls)
+                export.close()
+            }
+        }
+    }
+    PredictiveBackHandler(enabled = !leaving) { progress ->
+        try {
+            progress.collect { if (!reduce) rise.follow(1f - FluidSpring.rubberBand(it.progress, 1f, 0.35f)) }
+            close()
+        } catch (e: CancellationException) {
+            scope.launch { if (!leaving) rise.to(1f, Rise) }
+            throw e
+        }
+    }
 
     suspend fun make() {
         busy = true
         val image = layer.toImageBitmap()
         val uri = withContext(Dispatchers.IO) {
             val bitmap = image.asAndroidBitmap().copy(Bitmap.Config.ARGB_8888, false)
-            saveToPhone(context, bitmap, fileName(content))
+            ensureActive()
+            saveToPhone(context, bitmap, fileName(content), wanted = { isActive })
+            ensureActive()
             shareFile(context, bitmap).also { bitmap.recycle() }
         }
         saved = uri
@@ -232,6 +263,7 @@ fun MetalCardOverlay(export: CardExport, onSaved: (String) -> Unit) {
     LaunchedEffect(content) { rise.to(1f, Rise) }
     // Its pictures first, so that nothing is missing from what's saved.
     LaunchedEffect(content) {
+        making[0] = coroutineContext[Job]
         withTimeoutOrNull(4_000) {
             when (content) {
                 is CardContent.Profile -> content.data.faces.firstOrNull()?.picture?.url(PortraitPx)?.let { Pictures.fetch(context, it, PortraitPx) }
@@ -242,7 +274,12 @@ fun MetalCardOverlay(export: CardExport, onSaved: (String) -> Unit) {
         make()
     }
 
-    Box(Modifier.fillMaxSize().background(Ink.Black)) {
+    Box(
+        Modifier.fillMaxSize()
+            .drawBehind { drawRect(Ink.Black, alpha = rise.value.coerceIn(0f, 1f)) }
+            // Nothing under it is touched while it's up.
+            .pointerInput(Unit) { detectTapGestures { } },
+    ) {
         BoxWithConstraints(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.statusBarsIgnoringVisibility).padding(bottom = 96.dp).windowInsetsPadding(WindowInsets.navigationBarsIgnoringVisibility), contentAlignment = Alignment.TopCenter) {
             val fit = with(LocalDensity.current) { minOf(maxWidth.toPx() / CanvasWidth, maxHeight.toPx() / CanvasHeight) }
             Box(
@@ -281,11 +318,12 @@ fun MetalCardOverlay(export: CardExport, onSaved: (String) -> Unit) {
             }
         }
         Row(
-            Modifier.align(Alignment.BottomCenter).windowInsetsPadding(WindowInsets.navigationBarsIgnoringVisibility).padding(bottom = 22.dp),
+            Modifier.align(Alignment.BottomCenter).windowInsetsPadding(WindowInsets.navigationBarsIgnoringVisibility).padding(bottom = 22.dp)
+                .graphicsLayer { alpha = rise.value.coerceIn(0f, 1f) },
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            GlassCircle(Glyph.Close, "Close", { export.close() }, size = 54.dp, backdrop = null)
+            GlassCircle(Glyph.Close, "Close", close, size = 54.dp, backdrop = null)
             GlassSegments(listOf("Black", "Silver"), if (export.silver) 1 else 0, { pick ->
                 val silver = pick == 1
                 if (silver != export.silver) {
@@ -298,7 +336,7 @@ fun MetalCardOverlay(export: CardExport, onSaved: (String) -> Unit) {
                 when {
                     busy -> Unit
                     ready != null -> share(context, ready)
-                    else -> scope.launch { make() }
+                    else -> making[0] = scope.launch { make() }
                 }
             })
         }
@@ -597,7 +635,7 @@ private fun SongFace(track: Track, facts: SongFacts, e: Engraving) {
 }
 
 /** Into the phone's Pictures, where the gallery finds it. From Android 10 this needs no permission. */
-private fun saveToPhone(context: Context, bitmap: Bitmap, name: String) {
+private fun saveToPhone(context: Context, bitmap: Bitmap, name: String, wanted: () -> Boolean) {
     val resolver = context.contentResolver
     val values = ContentValues().apply {
         put(MediaStore.Images.Media.DISPLAY_NAME, "$name ${LocalDate.now()} ${System.currentTimeMillis() % 100000}.png")
@@ -607,6 +645,11 @@ private fun saveToPhone(context: Context, bitmap: Bitmap, name: String) {
     }
     val uri = resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values) ?: return
     resolver.openOutputStream(uri)?.use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
+    // Still pending, no gallery has seen it: let go of while it was being written, it's as if it never was.
+    if (!wanted()) {
+        resolver.delete(uri, null, null)
+        return
+    }
     values.clear()
     values.put(MediaStore.Images.Media.IS_PENDING, 0)
     resolver.update(uri, values, null, null)
